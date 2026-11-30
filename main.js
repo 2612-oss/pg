@@ -60,6 +60,9 @@ const NOTCH_DEFAULT_W = 190; // 노치 너비 추정값 (config.json 의 notchWi
 const NOTCH_PAD = 30; // 창 양옆 여백
 const NOTCH_PANEL_W = 360;
 const NOTCH_CARD_H = 380;
+const FREE_NOTCH_W = 110; // 노치에서 떼어 옮겼을 때 알약 가운데 빈 폭 (진짜 노치가 없으니 좁게)
+const FREE_PILL_H = 32; // 옮겼을 때 알약 높이
+const SNAP = { x: 60, y: 50 }; // 노치 자리에서 이만큼(px) 안에 놓으면 다시 노치에 붙음
 
 let notchWin = null;
 let tokens = null; // { access_token, refresh_token, expires_at, scope }
@@ -2570,19 +2573,34 @@ function stopPolling() {
    - setIgnoreMouseEvents(true, { forward: true }) : 클릭은 뒤로 통과, 마우스 움직임은 화면이 받음 */
 // 창 크기는 그대로 두고 notch.html 이 그림을 펼치고 접음. 접혀 있을 땐 알약 말고는 클릭이 뒤로 통과함.
 
-function notchLayout() {
+// 노치 자리: 맥북 화면(없으면 주 모니터) 맨 위 가운데
+function notchHome() {
   const d = screen.getAllDisplays().find((x) => x.internal) || screen.getPrimaryDisplay();
   const bar = d.workArea.y - d.bounds.y; // 메뉴바 높이 (노치 있는 맥은 노치 높이와 같음)
   const width = NOTCH_PANEL_W + NOTCH_PAD * 2;
-  return {
-    x: Math.round(d.bounds.x + d.bounds.width / 2 - width / 2),
-    y: d.bounds.y,
-    width,
-    height: NOTCH_CARD_H + 16,
-    menuH: bar >= 24 ? bar : 32,
-    notchW: loadConfig().notchWidth || NOTCH_DEFAULT_W,
-  };
+  return { x: Math.round(d.bounds.x + d.bounds.width / 2 - width / 2), y: d.bounds.y, menuH: bar >= 24 ? bar : 32 };
 }
+
+// 옮긴 자리를 화면 안으로: 펼친 카드가 잘리지 않고, 메뉴바를 가리지 않게 (모니터를 빼면 남은 화면 안으로)
+function clampFree(x, y) {
+  const d = screen.getDisplayNearestPoint({ x: Math.round(x + NOTCH_PAD + NOTCH_PANEL_W / 2), y: Math.round(y + FREE_PILL_H / 2) });
+  const wa = d.workArea;
+  const cx = Math.min(Math.max(x, wa.x - NOTCH_PAD + 6), wa.x + wa.width - NOTCH_PAD - NOTCH_PANEL_W - 6);
+  const cy = Math.min(Math.max(y, wa.y + 6), wa.y + wa.height - NOTCH_CARD_H - 6);
+  return { x: Math.round(cx), y: Math.round(cy) };
+}
+
+// 노치 창 자리 · 크기. 알약을 끌어서 옮겼으면 userData/config.json 의 notchPos { x, y } (없으면 노치)
+function notchLayout() {
+  const size = { width: NOTCH_PANEL_W + NOTCH_PAD * 2, height: NOTCH_CARD_H + 16 };
+  const pos = loadConfig().notchPos;
+  if (pos && Number.isFinite(pos.x) && Number.isFinite(pos.y)) {
+    return { ...clampFree(pos.x, pos.y), ...size, menuH: FREE_PILL_H, notchW: FREE_NOTCH_W, free: true };
+  }
+  const home = notchHome();
+  return { ...home, ...size, notchW: loadConfig().notchWidth || NOTCH_DEFAULT_W, free: false };
+}
+const layoutMsg = (L) => ({ menuH: L.menuH, notchW: L.notchW, free: L.free });
 
 function createNotch() {
   const L = notchLayout();
@@ -2621,7 +2639,100 @@ function placeNotch() {
   if (!notchWin || notchWin.isDestroyed()) return;
   const L = notchLayout();
   notchWin.setBounds({ x: L.x, y: L.y, width: L.width, height: L.height });
-  notchWin.webContents.send('layout', { menuH: L.menuH, notchW: L.notchW });
+  notchWin.webContents.send('layout', layoutMsg(L));
+}
+
+// 옮긴 자리 저장 (null = 노치로 되돌리기)
+function saveNotchPos(pos) {
+  const file = path.join(app.getPath('userData'), 'config.json');
+  let c = {};
+  try { c = JSON.parse(fs.readFileSync(file, 'utf8')); } catch {}
+  if (pos) c.notchPos = pos;
+  else delete c.notchPos;
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(c, null, 2) + '\n');
+  placeNotch();
+}
+
+/* ---------- 끌어서 옮기기 ----------
+   화면(notch.html)이 알약을 잡고 4px 넘게 끌면 drag(true), 놓으면 drag(false).
+   끄는 동안은 여기서 마우스 위치를 1초에 60번 읽어 창을 따라 옮겨요 (화면 밖으로 빨리 끌어도 놓치지 않게).
+   노치 자리 근처(SNAP)면 노치에 착 붙고, 아니면 떠 있는 알약 모양 → 놓은 자리를 저장해서 다음에도 거기에.
+   붙거나 떨어지는 순간엔 창이 휙 순간이동하지 않고 스프링처럼 살짝 지나쳤다 돌아오며 미끄러져요.
+   (지금 보이는 자리 - 목표 = 남은 거리(ox, oy). 이 거리가 스프링으로 0이 될 때까지 출렁이며 줄어듦) */
+const SPRING = { k: 420, c: 22 }; // 당기는 힘, 잡아주는 힘 (c 가 작을수록 더 출렁)
+let drag = null; // { cx, cy, x, y, snapped, target, shown, ox, oy, vx, vy, released, moved, t, timer }
+function dragTick() {
+  if (!notchWin || notchWin.isDestroyed()) return finishDrag();
+  const now = Date.now();
+  const dt = Math.min(0.033, (now - drag.t) / 1000);
+  drag.t = now;
+  if (!drag.released) {
+    const c = screen.getCursorScreenPoint();
+    const home = notchHome();
+    const x = drag.x + c.x - drag.cx;
+    const y = drag.y + c.y - drag.cy;
+    const snapped = Math.abs(x - home.x) < SNAP.x && Math.abs(y - home.y) < SNAP.y;
+    const target = snapped ? { x: home.x, y: home.y } : clampFree(x, y);
+    if (snapped !== drag.snapped) {
+      drag.snapped = snapped;
+      drag.ox = drag.shown.x - target.x; // 지금 보이는 자리에서 출발해 새 목표로 미끄러짐
+      drag.oy = drag.shown.y - target.y;
+      notchWin.webContents.send('layout', snapped
+        ? { menuH: home.menuH, notchW: loadConfig().notchWidth || NOTCH_DEFAULT_W, free: false }
+        : { menuH: FREE_PILL_H, notchW: FREE_NOTCH_W, free: true });
+    }
+    drag.target = target;
+  }
+  // 스프링 한 걸음
+  drag.vx += (-SPRING.k * drag.ox - SPRING.c * drag.vx) * dt;
+  drag.vy += (-SPRING.k * drag.oy - SPRING.c * drag.vy) * dt;
+  drag.ox += drag.vx * dt;
+  drag.oy += drag.vy * dt;
+  const top = screen.getDisplayNearestPoint(drag.target).bounds.y; // 화면 위로는 못 나감 (노치에 붙을 땐 위로 안 튀고 멈춤)
+  if (drag.target.y + drag.oy < top) { drag.oy = top - drag.target.y; drag.vy = Math.max(drag.vy, 0); }
+  const shown = { x: Math.round(drag.target.x + drag.ox), y: Math.round(drag.target.y + drag.oy) };
+  if (shown.x !== drag.shown.x || shown.y !== drag.shown.y) {
+    notchWin.setPosition(shown.x, shown.y);
+    drag.shown = shown;
+    drag.moved = true;
+  }
+  const settled = Math.hypot(drag.ox, drag.oy) < 0.5 && Math.hypot(drag.vx, drag.vy) < 8;
+  if (drag.released && settled) finishDrag();
+}
+function startMover(state) {
+  drag = { ox: 0, oy: 0, vx: 0, vy: 0, released: false, moved: false, t: Date.now(), ...state };
+  drag.timer = setInterval(dragTick, 16);
+  drag.safety = setTimeout(finishDrag, 60000); // 놓은 걸 못 받았을 때 대비
+}
+function finishDrag() {
+  if (!drag) return;
+  clearInterval(drag.timer);
+  clearTimeout(drag.safety);
+  const { snapped, target, moved } = drag;
+  drag = null;
+  if (moved) saveNotchPos(snapped ? null : target);
+}
+ipcMain.on('drag', (_e, on) => {
+  if (!on) { // 놓음: 남은 출렁임이 끝나면 저장 (마우스 받기는 화면이 바로 다시 정함)
+    if (drag) drag.released = true;
+    return;
+  }
+  if (!notchWin) return;
+  if (drag) { if (!drag.released) return; finishDrag(); } // 출렁이는 중에 다시 잡음
+  const c = screen.getCursorScreenPoint();
+  const [x, y] = notchWin.getPosition();
+  notchWin.setIgnoreMouseEvents(false); // 끄는 동안은 마우스를 계속 받음 (놓는 순간을 놓치지 않게)
+  startMover({ cx: c.x, cy: c.y, x, y, snapped: !notchLayout().free, target: { x, y }, shown: { x, y } });
+});
+// 우클릭 → 노치 자리로 되돌리기: 지금 자리에서 노치까지 스프링으로 미끄러져 붙음
+function glideHome() {
+  if (!notchWin || notchWin.isDestroyed()) return;
+  if (drag) finishDrag();
+  const [x, y] = notchWin.getPosition();
+  const home = notchHome();
+  notchWin.webContents.send('layout', { menuH: home.menuH, notchW: loadConfig().notchWidth || NOTCH_DEFAULT_W, free: false });
+  startMover({ released: true, moved: true, snapped: true, target: { x: home.x, y: home.y }, shown: { x, y }, ox: x - home.x, oy: y - home.y });
 }
 
 function peek() {
@@ -2633,10 +2744,9 @@ function peek() {
    ============================================================ */
 
 ipcMain.handle('get-state', () => {
-  const { menuH, notchW } = notchLayout();
   return {
     status,
-    layout: { menuH, notchW },
+    layout: layoutMsg(notchLayout()),
     track: currentTrack,
     lyrics: currentTrack && lyricsCache.has(currentTrack.id)
       ? { id: currentTrack.id, lines: lyricsCache.get(currentTrack.id) }
@@ -2681,7 +2791,7 @@ ipcMain.handle('camera-access', async () => {
 });
 
 // 알약 위에 마우스가 있거나 펼쳐져 있을 때만 클릭을 받음
-ipcMain.on('interactive', (_e, on) => notchWin.setIgnoreMouseEvents(!on, { forward: true }));
+ipcMain.on('interactive', (_e, on) => !(drag && !drag.released) && notchWin.setIgnoreMouseEvents(!on, { forward: true }));
 
 /* ---------- 카메라 고르기: 라즈베리파이 웹캠 / 맥북 카메라 ----------
    인식은 둘 다 같은 프로그램(pi/gesture_pi.py: MediaPipe + scikit-learn)이 해요.
@@ -2807,6 +2917,10 @@ ipcMain.on('context-menu', async () => {
   await Promise.race([refreshPiState(), new Promise((r) => setTimeout(r, 1500))]); // 메뉴가 늦게 뜨지 않게 1.5초까지만
   Menu.buildFromTemplate([
     { label: '곡 미리보기', enabled: !!currentTrack, click: peek },
+    // 알약을 끌어서 옮길 수 있음. 옮겼으면 노치로 되돌리기
+    loadConfig().notchPos
+      ? { label: '노치 자리로 되돌리기', click: glideHome }
+      : { label: '알약을 끌면 원하는 곳으로 옮길 수 있어요', enabled: false },
     {
       // 보통 / 인식만 / DJ
       label: `모드 (${MODES[settings.mode]})`,

@@ -89,6 +89,21 @@ notch.html — 노치에 붙는 화면 (그림 + 동작)
     clip-path: inset(0 0 0 0 round 0 0 36px 36px);
     transition: clip-path .5s cubic-bezier(.25, 1.25, .45, 1); /* 펼칠 땐 살짝 튕기게 */
   }
+  /* 노치에서 떼어 옮겼을 때 (body.free): 진짜 노치가 없으니 위 모서리까지 둥근, 떠 있는 알약 */
+  .free .card { border-radius: 24px; clip-path: inset(0 var(--side) calc(var(--card-h) - var(--menu-h)) var(--side) round 16px); }
+  .free.strip .card { clip-path: inset(0 var(--side) calc(var(--card-h) - var(--menu-h) - var(--strip-h)) var(--side) round 16px); }
+  .free.expanded .card { clip-path: inset(0 0 0 0 round 24px); }
+  body.grip { cursor: grab; } /* 알약(펼쳤으면 카드 맨 위 띠)을 잡고 끌면 옮겨짐 */
+  body.dragging, body.dragging * { cursor: grabbing !important; }
+  /* 말랑(젤리) 효과: JS 가 --jx(가로로 늘림) --jy(세로로 늘림) --jt(옆으로 쏠림)를 스프링으로 흔들어요. 위쪽 가운데가 기준점 */
+  .card, .pill, .strip-text { transform: translateX(var(--jt, 0px)) scale(var(--jx, 1), var(--jy, 1)); }
+  .card, .pill { transform-origin: 50% 0; }
+  .strip-text { transform-origin: 50% calc(var(--menu-h) * -1); }
+  /* 노치에 붙고 떨어질 때 알약 폭·모서리가 바뀌는 것도 살짝 지나쳤다 돌아오게 (스프링 곡선) */
+  body.morph .card {
+    transition: clip-path .55s linear(0, 0.039, 0.139, 0.277, 0.434, 0.593, 0.741, 0.871, 0.978, 1.059, 1.115, 1.148, 1.162, 1.16, 1.147,
+      1.127, 1.102, 1.076, 1.051, 1.028, 1.01, 0.995, 0.984, 0.977, 0.974, 0.973, 0.975, 0.978, 0.982, 0.986, 1);
+  }
 
   /* 카드 배경: 앨범커버를 흐리게 깔되, 위쪽에만 은은하게 (아래로 갈수록 검정) */
   .bg {
@@ -623,8 +638,12 @@ notch.html — 노치에 붙는 화면 (그림 + 동작)
   }
 
   function setLayout(l) {
+    const wasFree = document.body.classList.contains('free');
     document.documentElement.style.setProperty('--menu-h', `${l.menuH}px`);
     document.documentElement.style.setProperty('--notch-w', `${l.notchW}px`);
+    document.body.classList.toggle('free', !!l.free); // 노치에서 떼어 옮긴 상태
+    if (setLayout.seen && wasFree !== !!l.free) jellyMorph(!!l.free); // 붙거나 떨어지는 순간 출렁
+    setLayout.seen = true;
   }
 
   window.addEventListener('mousemove', (e) => {
@@ -643,12 +662,147 @@ notch.html — 노치에 붙는 화면 (그림 + 동작)
     const inside = inPill || inCard;
     if (hoverInside && !inside) leftAt = performance.now();
     hoverInside = inside;
-    if (inPill && !expanded) setExpanded(true);
+    if (inPill && !expanded && !dragging) setExpanded(true); // 끄는 중엔 안 펼침
   });
   document.addEventListener('mouseleave', () => {
     if (hoverInside) leftAt = performance.now();
     hoverInside = false;
   });
+
+  /* 끌어서 옮기기: 알약(펼쳤으면 카드 맨 위 띠)을 잡고 4px 넘게 끌면 창이 따라와요.
+     창을 옮기는 건 main.js 의 drag 가 해요. 노치 근처에 놓으면 다시 노치에 붙고, 다른 곳이면 그 자리를 기억해요. */
+  let press = null; // 누른 자리 (화면 좌표)
+  let dragging = false;
+  function inGrip(e) {
+    const pr = $('pill').getBoundingClientRect();
+    const r = expanded ? $('card').getBoundingClientRect() : pr;
+    return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= pr.top && e.clientY <= pr.bottom;
+  }
+  window.addEventListener('mousedown', (e) => {
+    if (e.button === 0 && inGrip(e)) press = { x: e.screenX, y: e.screenY };
+  });
+  window.addEventListener('mousemove', (e) => {
+    document.body.classList.toggle('grip', !dragging && inGrip(e));
+    if (press && !dragging && Math.hypot(e.screenX - press.x, e.screenY - press.y) > 4) {
+      dragging = true;
+      document.body.classList.add('dragging');
+      setExpanded(false); // 잡으면 알약으로 쏙 접혀서 말랑하게 따라옴
+      api.send('drag', true);
+    }
+  });
+  function endDrag() {
+    press = null;
+    if (!dragging) return;
+    dragging = false;
+    document.body.classList.remove('dragging');
+    api.send('drag', false);
+    api.send('interactive', expanded || overPill); // 끄는 동안 켜 둔 마우스 받기를 원래대로
+  }
+  window.addEventListener('mouseup', endDrag);
+  window.addEventListener('blur', endDrag);
+
+  /* 말랑(젤리) 효과 — 늘어났다 출렁이며 제자리로 (애플 다이내믹 아일랜드 느낌)
+     - 노치에 붙은 채로 끌면 : 끄는 쪽으로 고무줄처럼 쭉 늘어남 (아직 안 떨어짐)
+     - 떨어지는 순간        : 팽팽하던 게 풀리며 툭 출렁
+     - 떠 있는 채로 끌면    : 살짝 집어 든 듯 커지고, 빨리 움직이는 방향으로 늘어남
+     - 노치에 붙는 순간      : 위로 쏙 빨려 들어가듯 납작해졌다 출렁
+     - 놓으면              : 내려앉듯 살짝 눌렸다 출렁
+     가로(x) · 세로(y) · 쏠림(t) 세 값을 스프링으로 목표(g)에 끌어당겨요. 덜 잡아줘서(c 작게) 목표를 지나쳤다 돌아옴 = 출렁. */
+  const JELLY = { k: 520, c: 15 }; // 당기는 힘, 잡아주는 힘
+  const jelly = { x: 1, y: 1, t: 0, vx: 0, vy: 0, vt: 0, gx: 1, gy: 1, gt: 0, raf: 0, last: 0, wasDragging: false };
+  const calm = matchMedia('(prefers-reduced-motion: reduce)'); // 손쉬운 사용 → 동작 줄이기 켜면 안 흔듦
+  let grab = null; // 누른 자리 (창 안 좌표)
+  let mouse = { x: 0, y: 0 }; // 마지막 마우스 자리 (창 안 좌표)
+  const vel = { x: 0, y: 0, sx: 0, sy: 0, at: 0 }; // 마우스 속도 (px/초, 화면 좌표)
+  const soft = () => (expanded ? 0.35 : 1); // 펼친 큰 카드는 덜 늘어나게 (창 밖으로 안 넘치게)
+
+  window.addEventListener('mousedown', (e) => { if (press) grab = { x: e.clientX, y: e.clientY }; });
+  window.addEventListener('mousemove', (e) => {
+    const now = performance.now();
+    if (now - vel.at < 100) {
+      const dt = Math.max(4, now - vel.at) / 1000;
+      vel.sx = vel.sx * 0.6 + ((e.screenX - vel.x) / dt) * 0.4;
+      vel.sy = vel.sy * 0.6 + ((e.screenY - vel.y) / dt) * 0.4;
+    } else vel.sx = vel.sy = 0;
+    Object.assign(vel, { x: e.screenX, y: e.screenY, at: now });
+    mouse = { x: e.clientX, y: e.clientY };
+    if (dragging) jellyRun();
+  });
+
+  function jellyGoal(now) {
+    let gx = 1, gy = 1, gt = 0;
+    if (dragging && grab) {
+      const k = soft();
+      if (!document.body.classList.contains('free')) {
+        // 노치에 붙은 채 당기는 중: 창은 그대로라 잡은 자리에서 마우스까지가 곧 당긴 거리
+        // main.js 의 SNAP(가로 60, 세로 50)만큼 당기면 떨어지니, 거기까지 점점 팽팽하게
+        const py = Math.min(Math.max(mouse.y - grab.y, 0) / 50, 1);
+        const px = Math.max(-1, Math.min((mouse.x - grab.x) / 60, 1));
+        gy = 1 + 0.24 * py * k;
+        gx = 1 - 0.07 * py * k + 0.04 * Math.abs(px) * k;
+        gt = 16 * px * k;
+      } else {
+        // 떠서 움직이는 중: 집어 든 듯 3% 커지고, 빠를수록 그 방향으로 늘어남
+        const fresh = now - vel.at < 80;
+        const ax = fresh ? Math.min(Math.abs(vel.sx) / 2500, 1) : 0;
+        const ay = fresh ? Math.min(Math.abs(vel.sy) / 2500, 1) : 0;
+        gx = 1 + (0.03 + 0.07 * ax - 0.04 * ay) * k;
+        gy = 1 + (0.03 + 0.07 * ay - 0.04 * ax) * k;
+        gt = fresh ? Math.max(-6, Math.min(-vel.sx / 300, 6)) * k : 0; // 관성: 움직이는 반대쪽으로 살짝 끌려옴
+      }
+    }
+    jelly.gx = gx; jelly.gy = gy; jelly.gt = gt;
+  }
+
+  function jellyRun() {
+    if (calm.matches || jelly.raf) return;
+    jelly.last = performance.now();
+    jelly.raf = requestAnimationFrame(jellyStep);
+  }
+
+  function jellyStep(now) {
+    const dt = Math.min(0.032, (now - jelly.last) / 1000);
+    jelly.last = now;
+    if (jelly.wasDragging && !dragging && document.body.classList.contains('free')) {
+      jelly.vy -= 1.6 * soft(); // 놓음: 내려앉듯 살짝 눌림
+      jelly.vx += 0.9 * soft();
+    }
+    jelly.wasDragging = dragging;
+    jellyGoal(now);
+    for (const a of ['x', 'y', 't']) {
+      jelly['v' + a] += (-JELLY.k * (jelly[a] - jelly['g' + a]) - JELLY.c * jelly['v' + a]) * dt;
+      jelly[a] += jelly['v' + a] * dt;
+    }
+    const st = document.documentElement.style;
+    const still = Math.abs(jelly.x - 1) + Math.abs(jelly.y - 1) + Math.abs(jelly.vx) / 50 + Math.abs(jelly.vy) / 50 < 0.002
+      && Math.abs(jelly.t) + Math.abs(jelly.vt) / 50 < 0.1;
+    if (!dragging && still) { // 다 멈춤: 원래대로 두고 쉼
+      Object.assign(jelly, { x: 1, y: 1, t: 0, vx: 0, vy: 0, vt: 0, raf: 0 });
+      ['--jx', '--jy', '--jt'].forEach((v) => st.removeProperty(v));
+      return;
+    }
+    st.setProperty('--jx', jelly.x.toFixed(4));
+    st.setProperty('--jy', jelly.y.toFixed(4));
+    st.setProperty('--jt', `${jelly.t.toFixed(2)}px`);
+    jelly.raf = requestAnimationFrame(jellyStep);
+  }
+
+  // 노치에서 떨어지거나(free) 붙는(!free) 순간. setLayout 이 불러요
+  function jellyMorph(free) {
+    document.body.classList.add('morph'); // 알약 폭·모서리 바뀌는 것도 스프링으로
+    clearTimeout(jellyMorph.t);
+    jellyMorph.t = setTimeout(() => document.body.classList.remove('morph'), 600);
+    if (calm.matches) return;
+    const k = soft();
+    if (free) {
+      jelly.vy -= 2.2 * k; // 팽팽하던 게 풀리며 툭
+      jelly.vx += 1.2 * k;
+    } else {
+      const squash = () => { jelly.y = Math.min(jelly.y, 1 - 0.2 * k); jelly.x = Math.max(jelly.x, 1 + 0.09 * k); jellyRun(); };
+      if (dragging) squash(); else setTimeout(squash, 220); // 우클릭으로 되돌릴 땐 미끄러져 도착할 즈음 쏙
+    }
+    jellyRun();
+  }
 
   // 매 프레임 확인: 곡이 있으면 아래 한 줄, 마우스가 떠난 지 0.45초면 접기
   function updateNotch(now) {

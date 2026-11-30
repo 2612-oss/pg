@@ -20,6 +20,7 @@ const SEND = [
   'open-settings', // 톱니바퀴 버튼 → 설정 창 열기
   'interactive', // 마우스를 받을지(true) 뒤로 통과시킬지(false)
   'gesture', // 웹캠 인식기가 확정한 제스처 이름 ('swipe_right' 등)
+  'drag', // 알약을 끌기 시작(true) / 놓음(false) → main.js 가 창을 따라 옮김
 ];
 
 // 메인이 화면에게 보낼 수 있는 메시지 이름들
@@ -29,7 +30,7 @@ const RECV = [
   'lyrics', // 가사
   'notice', // 짧은 안내 문구 ("Premium 에서만 돼요" 등)
   'peek', // 곡이 바뀌었으니 잠깐 펼쳐라
-  'layout', // 노치 크기가 바뀜 (모니터 바뀔 때)
+  'layout', // 노치 크기가 바뀜 (모니터 바뀔 때) · free: 노치에서 떼어 옮긴 상태
   'gesture', // 제스처로 조작했음 → 화면에 "다음 곡" 같은 표시
   'camera', // 카메라 켜기(true)/끄기(false)
   'genre', // 제스처로 튼 장르 이름 ('락' 등)
