@@ -16,6 +16,7 @@ contextBridge.exposeInMainWorld('settingsApi', {
   save: (s) => ipcRenderer.invoke('settings:save', s),
   setMode: (m) => ipcRenderer.invoke('settings:mode', m), // 보통 / 인식만 / DJ — 누르면 바로 (저장과 따로)
   setDjMix: (m) => ipcRenderer.invoke('settings:dj', m), // DJ 장르 섞기: every / few / long — 누르면 바로
+  practice: (on) => ipcRenderer.invoke('settings:practice', on), // 새 동작 등록의 "해 보기": 그동안 제스처는 알려주기만 (음악 안 바뀜)
   test: (g) => ipcRenderer.invoke('settings:test', g),
   playlists: () => ipcRenderer.invoke('spotify:playlists'), // 내 Spotify 플레이리스트 목록
   relogin: () => ipcRenderer.invoke('spotify:relogin'),

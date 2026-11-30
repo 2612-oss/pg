@@ -713,7 +713,9 @@ let lastUnknownAt = 0;
 function handleGesture(name, source = 'camera') {
   const found = findGesture(name);
   // 인식만 모드: 뭘 했을지 노치에만 보여주고 조작은 안 함 (우클릭 "제스처 테스트"는 그대로 조작)
-  if (settings.mode === 'watch' && source !== 'menu') return watchGesture(name, found, source);
+  // 설정창 "새 동작 등록"의 해 보기 단계도 같은 식으로 (연습)
+  const practicing = Date.now() < practiceUntil;
+  if ((settings.mode === 'watch' || practicing) && source !== 'menu') return watchGesture(name, found, source, practicing ? '연습' : '인식만');
   if (!found) {
     // 학습은 했는데 설정에서 장르·조작에 연결 안 한 동작 → 알려줌 (안 그러면 인식만 되고 아무 일도 없어 보임)
     if (source !== 'menu' && Date.now() - lastUnknownAt > 8000) {
@@ -744,13 +746,14 @@ function handleGesture(name, source = 'camera') {
 
 // 인식만 모드: 같은 쿨다운으로 (손을 내리는 동작까지 두 번 뜨지 않게) "무엇을 했을지"만 알려줌
 let lastWatchAt = 0;
-function watchGesture(name, found, source) {
+let practiceUntil = 0; // 설정창 "새 동작 등록"의 해 보기 단계 (2분 뒤 · 설정창을 닫으면 저절로 끝)
+function watchGesture(name, found, source, tag = '인식만') {
   const now = Date.now();
   if (now - lastWatchAt < cooldownMs()) return { ok: false, reason: 'cooldown' };
   lastWatchAt = now;
   const would = !found ? null : found.kind === 'genre' ? `${found.item.genre} 틀기` : CONTROL_ACTIONS[found.item.action];
-  console.log(`[인식만] ${name} → ${would || '연결 안 된 동작'} (조작 안 함)`);
-  broadcast('gesture', { name, kind: 'ignored', label: `인식만 · ${would || `${name} (연결 안 됨)`}`, source, sound: settings.feedback.sound });
+  console.log(`[${tag}] ${name} → ${would || '연결 안 된 동작'} (조작 안 함)`);
+  broadcast('gesture', { name, kind: 'ignored', label: `${tag} · ${would || `${name} (연결 안 됨)`}`, source, sound: settings.feedback.sound });
   return { ok: false, reason: 'watch', would };
 }
 
@@ -2167,7 +2170,7 @@ function makeWindow(file, title, size) {
 function openSettings() {
   if (bringUp(settingsWin)) return;
   settingsWin = makeWindow('settings.html', 'Snaptune 설정', { width: 760, height: 820 });
-  settingsWin.on('closed', () => (settingsWin = null));
+  settingsWin.on('closed', () => { settingsWin = null; practiceUntil = 0; });
 }
 
 // 분석: 상황 엔진이 잘 맞히는지 (지표 · 장르별 · 배운 것 · 최근 기록)
@@ -2267,6 +2270,7 @@ ipcMain.handle('pi:import', async () => {
 ipcMain.handle('settings:save', (_e, next) => saveSettings({ ...next, dj: settings.dj, mode: settings.mode })); // 모드 · DJ 섞기는 바로 바꾸는 버튼으로만
 ipcMain.handle('settings:dj', (_e, mix) => setDjMix(mix));
 ipcMain.handle('settings:mode', (_e, mode) => setMode(mode));
+ipcMain.handle('settings:practice', (_e, on) => { practiceUntil = on ? Date.now() + 120000 : 0; return true; });
 ipcMain.handle('spotify:playlists', () => myPlaylists());
 ipcMain.handle('fav:list', () => favoritesSummary());
 ipcMain.handle('auto:report', async (_e, { refresh } = {}) => {

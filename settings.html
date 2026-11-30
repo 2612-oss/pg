@@ -13,7 +13,8 @@ settings.html — 설정 화면 (노치 우클릭 → 설정…)
 
 탭 6개: 기본(모드·플랫폼·카메라) / 동작 학습 / 장르 · 조작 / DJ(상황 엔진) / 자동 / OLED  (마지막에 본 탭을 기억)
 "동작 학습" 탭은 라즈베리파이 대시보드(http://파이IP:8090/)와 같은 일을 해요.
-  이름 적고 녹화 → 학습하기. 새 이름은 [장르로 추가] 를 눌러 아래 목록에 넣고 저장.
+  처음 쓰는 사람은 [새 동작 등록]: 뭘 할지 고르기 → 3번 보여 주기 → 학습 · 연결은 알아서 → 해 보기.
+  (고급) 이름 적고 녹화 → 학습하기. 새 이름은 [장르로 추가] 를 눌러 아래 목록에 넣고 저장.
   파이와는 main.js 의 'pi:api' 가 대신 이야기해요.
 
 흐름: 열릴 때 get() 으로 불러와 그림 → 고치면 "저장하지 않은 변경" 표시 → 저장 누르면 save()
@@ -249,6 +250,59 @@ settings.html — 설정 화면 (노치 우클릭 → 설정…)
   .oled-bar .sub { flex: 1; }
   #recNone.need { box-shadow: inset 0 0 0 1px #e8a33d; color: #e8a33d; } /* 평소 모습을 아직 녹화 안 함 */
   .bar > * { flex: none; }
+
+  /* 새 동작 등록 */
+  .wiz-hero {
+    display: flex; align-items: center; gap: 16px; margin-bottom: 14px; padding: 16px 18px; border-radius: 14px;
+    background: linear-gradient(135deg, rgba(139,108,255,.18), rgba(255,94,168,.07)); border: 1px solid rgba(139,108,255,.35);
+  }
+  .wiz-hero > div { flex: 1; }
+  .wiz-hero .lead { margin: 0; }
+  button.big { height: 40px; padding: 0 18px; font-size: 14px; border-radius: 10px; }
+  details.adv { margin: 18px 0 0; }
+  details.adv .train-wrap { margin-top: 12px; }
+  .wiz { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; padding: 20px; background: rgba(0,0,0,.62); backdrop-filter: blur(6px); }
+  .wiz[hidden] { display: none; }
+  .wiz-box { width: min(720px, 100%); max-height: 100%; overflow: auto; background: #171717; border: 1px solid var(--line); border-radius: 16px; padding: 18px 20px 22px; box-shadow: 0 30px 80px rgba(0,0,0,.55); }
+  .wiz-top { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; }
+  .wiz-steps { display: flex; gap: 6px; flex: 1; }
+  .wiz-steps span { flex: 1; padding-top: 7px; border-top: 3px solid #333; color: var(--sub); font-size: 11.5px; transition: border-color .2s, color .2s; }
+  .wiz-steps span.done { border-color: rgba(139,108,255,.45); }
+  .wiz-steps span.on { border-color: var(--accent); color: var(--text); font-weight: 700; }
+  .wiz-x { width: 32px; padding: 0; background: none; color: var(--sub); }
+  .wiz-page { display: none; }
+  .wiz-page.on { display: block; }
+  .wiz-title { font-size: 19px; line-height: 1.35; margin-bottom: 6px; }
+  .wiz-group { margin: 14px 0 8px; color: var(--sub); font-size: 12px; }
+  .wiz-opts { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+  .wiz-opts button {
+    height: auto; min-height: 54px; padding: 10px 12px; display: flex; flex-direction: column; align-items: flex-start; gap: 2px;
+    text-align: left; white-space: normal; background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+  }
+  .wiz-opts button:hover { border-color: var(--accent); background: rgba(139,108,255,.08); }
+  .wiz-opts b { font-size: 14px; }
+  .wiz-opts small { color: var(--sub); font-size: 11px; }
+  .wiz-opts small.ok { color: var(--accent); }
+  .wiz-opts:disabled, .wiz-off .wiz-opts button, .wiz-off .wiz-new { opacity: .4; pointer-events: none; }
+  .wiz-new { display: flex; gap: 8px; margin-top: 8px; }
+  .wiz-new input { flex: 1; }
+  .wiz-warn { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 10px; background: rgba(245,197,66,.1); color: #f5c542; font-size: 12.5px; }
+  .wiz-warn:empty { display: none; }
+  .wiz-warn button { margin-left: auto; height: 28px; }
+  .wiz-stage { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 18px; align-items: start; }
+  .wiz-cam .cam { border-radius: 12px; transition: box-shadow .2s; }
+  .wiz-cam .cam.rec { box-shadow: 0 0 0 3px #ff4d6d; }
+  .wiz-cam .cam.hit { box-shadow: 0 0 0 3px var(--accent); }
+  .wiz-for { display: inline-block; margin-bottom: 10px; padding: 3px 10px; border-radius: 999px; background: rgba(139,108,255,.14); color: var(--accent); font-size: 12px; font-weight: 600; }
+  .wiz-side .lead { margin-bottom: 0; }
+  .wiz-big { margin: 10px 0 2px; font-size: 26px; font-weight: 800; line-height: 1.25; }
+  .wiz-big:empty { display: none; }
+  .wiz-big.hit { color: var(--accent); }
+  .wiz-status { min-height: 20px; color: var(--sub); font-size: 12.5px; line-height: 1.6; white-space: pre-line; }
+  .wiz-status.bad { color: var(--danger); }
+  .wiz-btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+  .wiz-btns:empty { display: none; }
+  @media (max-width: 640px) { .wiz-stage { grid-template-columns: 1fr; } .wiz-hero { flex-direction: column; align-items: stretch; } }
   @media (max-width: 640px) {
     .train-wrap, .modes { grid-template-columns: 1fr; }
     .top, main { padding-left: 16px; padding-right: 16px; }
@@ -304,18 +358,25 @@ settings.html — 설정 화면 (노치 우클릭 → 설정…)
     </div>
   </section>
 
-  <!-- ===== 동작 학습: 녹화 · 학습 · 내가 학습한 동작 ===== -->
+  <!-- ===== 동작 학습: 새 동작 등록(마법사) · 내 동작 · (고급) 카메라 · 직접 녹화 ===== -->
   <section class="page" data-page="train">
     <div class="group">
-      <h2>제스처 학습</h2>
-      <p class="lead">카메라 앞에서 동작을 녹화하고 학습시켜요. 이름을 적고 녹화 → 3초 뒤부터 5초 동안 모아요.</p>
-      <details class="more"><summary>잘 알아보게 하려면</summary>
-        <ul>
-          <li><b>평소 모습</b>(아무 동작도 안 할 때)도 꼭 녹화하세요. 턱 괴기 · 머리 만지기 · 폰 보기처럼 평소 손 모양을 섞어 주세요.</li>
-          <li>같은 동작을 자리 · 거리를 바꿔 2~3번 녹화하면 더 잘 알아봐요.</li>
-          <li>카메라는 "기본" 탭에서 골라요 (라즈베리파이 또는 맥북). 학습은 카메라마다 따로예요.</li>
-        </ul>
-      </details>
+      <div class="wiz-hero">
+        <div>
+          <h2>동작 등록</h2>
+          <p class="lead">뭘 할지 고르고 카메라 앞에서 동작을 6초만 보여 주면 끝이에요.</p>
+        </div>
+        <button class="primary big" id="wizOpen">＋ 새 동작 등록</button>
+      </div>
+      <h2>내 동작</h2>
+      <p class="lead">처음부터 rock · hiphop · jazz · 스와이프는 돼요. 까먹으면 여기서 모형을 보세요.</p>
+      <div class="gallery" id="gallery"><div class="empty">카메라에 연결하면 여기에 나와요</div></div>
+      <details class="more adv"><summary>카메라 보기 · 직접 녹화 (고급)</summary>
+      <ul>
+        <li><b>평소 모습</b>(아무 동작도 안 할 때)도 녹화해 두면 가만히 있을 때 잘못 알아보는 일이 줄어요.</li>
+        <li>같은 동작을 자리 · 거리를 바꿔 여러 번 녹화하면 더 잘 알아봐요.</li>
+        <li>카메라는 "기본" 탭에서 골라요. 학습은 카메라마다 따로예요.</li>
+      </ul>
       <div class="train-wrap">
         <div class="card cam" id="camCard">
           <img id="piCam" alt="">
@@ -340,12 +401,7 @@ settings.html — 설정 화면 (노치 우클릭 → 설정…)
           <div class="msg" id="piMsg"></div>
         </div>
       </div>
-    </div>
-
-    <div class="group">
-      <h2>내가 학습한 동작</h2>
-      <p class="lead">까먹었을 때 보세요. 녹화한 것 중 대표 자세를 모형이 따라 해요. [장르로 추가]를 누르면 "장르 · 조작" 탭에 들어가요.</p>
-      <div class="gallery" id="gallery"><div class="empty">카메라에 연결하면 여기에 나와요</div></div>
+      </details>
     </div>
   </section>
 
@@ -479,6 +535,39 @@ settings.html — 설정 화면 (노치 우클릭 → 설정…)
     <div class="state" id="state"></div>
     <button id="reset">되돌리기</button>
     <button class="save" id="save" disabled>저장</button>
+  </div>
+
+  <!-- 새 동작 등록 (처음 쓰는 사람용): 무엇을 → 보여 주기(3번) → 학습 → 해 보기 -->
+  <div class="wiz" id="wiz" hidden>
+    <div class="wiz-box" role="dialog" aria-label="새 동작 등록">
+      <div class="wiz-top">
+        <div class="wiz-steps" id="wizSteps"><span>1 무엇을</span><span>2 보여 주기</span><span>3 학습</span><span>4 해 보기</span></div>
+        <button class="wiz-x" id="wizClose" title="닫기 (Esc)">✕</button>
+      </div>
+      <div class="wiz-page" data-w="pick">
+        <h2 class="wiz-title">이 동작으로 뭘 할까요?</h2>
+        <p class="lead">고르면 바로 카메라 앞에서 동작을 보여 주는 단계로 넘어가요.</p>
+        <div class="wiz-warn" id="wizCamWarn"></div>
+        <div class="wiz-group">장르 틀기</div>
+        <div class="wiz-opts" id="wizGenres"></div>
+        <div class="wiz-new"><input type="text" id="wizNewGenre" placeholder="새 장르 이름  예) 발라드"><button id="wizNewGo">새 장르로</button></div>
+        <div class="wiz-group">재생 조작</div>
+        <div class="wiz-opts" id="wizControls"></div>
+      </div>
+      <div class="wiz-page" data-w="stage">
+        <div class="wiz-stage">
+          <div class="wiz-cam" id="wizCam"></div>
+          <div class="wiz-side">
+            <div class="wiz-for" id="wizFor"></div>
+            <h2 class="wiz-title" id="wizSay"></h2>
+            <p class="lead" id="wizTip"></p>
+            <div class="wiz-big" id="wizBig"></div>
+            <div class="wiz-status" id="wizStatus"></div>
+            <div class="wiz-btns" id="wizBtns"></div>
+          </div>
+        </div>
+      </div>
+    </div>
   </div>
 
 <script>
@@ -1039,7 +1128,7 @@ settings.html — 설정 화면 (노치 우클릭 → 설정…)
 
   // 이 제스처가 설정에서 무슨 일을 하는지 (저장 안 한 줄 포함)
   function describeGesture(name) {
-    if (name === '_none') return '아무것도 안 하는 <b>평소 모습</b>';
+    if (name === '_none') return '가만히 있을 때 (잘못 알아보지 않게)';
     for (const row of rowsOf('genres')) if (val(row, '.gesture') === name) return `→ <b>${esc(val(row, '.genre'))}</b> 틀기`;
     for (const row of rowsOf('controls')) if (val(row, '.gesture') === name) return `→ <b>${esc(actions[val(row, '.action')] || '')}</b>`;
     return null;
@@ -1048,7 +1137,7 @@ settings.html — 설정 화면 (노치 우클릭 → 설정…)
   function drawGallery() {
     const st = lastState;
     if (!st) return;
-    const names = Object.keys(st.counts).sort();
+    const names = Object.keys(st.counts).sort((a, b) => (a === '_none') - (b === '_none') || a.localeCompare(b)); // 평소 모습은 맨 뒤
     const info = names.map((n) => [n, st.counts[n], st.classes.includes(n), describeGesture(n), !!poses[n]]);
     const key = JSON.stringify([info, posesFor]);
     if (key === galleryKey) return; // 바뀐 게 없으면 그대로 (모형이 처음부터 다시 움직이지 않게)
@@ -1064,7 +1153,7 @@ settings.html — 설정 화면 (노치 우클릭 → 설정…)
       card.className = 'pose-card';
       card.innerHTML = `
         <div class="figs"></div>
-        <div class="nm">${esc(n)}<small>${count}개</small></div>
+        <div class="nm">${n === '_none' ? '평소 모습' : esc(n)}<small>${count}개</small></div>
         <div class="does">${does || '<span class="tag warn">설정에 없음</span>'}</div>
         <div class="btns">
           <span class="tag ${learned ? '' : 'warn'}">${learned ? '학습됨' : '학습 필요'}</span>
@@ -1143,6 +1232,233 @@ settings.html — 설정 화면 (노치 우클릭 → 설정…)
     const r = await api.pi('/api/train', {});
     if (!r.ok) piMsg(r.reason);
   };
+
+  /* ---------- 새 동작 등록 (처음 쓰는 사람용) ----------
+     1 무엇을: 장르나 조작을 고름 → 제스처 이름은 알아서 (락 → rock, 다음 곡 → next_sign …)
+     2 보여 주기: 6초 한 번 (그동안 자리 · 각도를 조금씩 바꿔 가며). 평소 모습 샘플이 없을 때만 그것도 한 번
+     3 학습: 학습시키고 장르 · 조작 목록에 연결해서 저장
+     4 해 보기: 방금 그 동작을 하면 알아보는지 보여 줌. 이때는 main.js 가 "연습"이라 음악을 안 바꿈 */
+  const wiz = { run: 0, target: null, name: '', opts: { g: [], c: [] } };
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const GENRE_SLUG = {
+    락: 'rock', 록: 'rock', 힙합: 'hiphop', 재즈: 'jazz', 팝: 'pop', 발라드: 'ballad', 클래식: 'classical', 케이팝: 'kpop', 'k-pop': 'kpop',
+    인디: 'indie', 알앤비: 'rnb', 'r&b': 'rnb', 로파이: 'lofi', 'lo-fi': 'lofi', 트로트: 'trot', 메탈: 'metal', 펑크: 'punk', 레게: 'reggae',
+    컨트리: 'country', 블루스: 'blues', 소울: 'soul', 디스코: 'disco', 하우스: 'house', 제이팝: 'jpop', 'j-pop': 'jpop', 시티팝: 'citypop', 동요: 'kids',
+  };
+  const CONTROL_SLUG = { next: 'next_sign', previous: 'prev_sign', toggle: 'play_pause', volume_up: 'vol_up', volume_down: 'vol_down', like: 'like', other_playlist: 'other_pl', auto: 'dj' };
+  const CONTROL_ICON = { next: '⏭', previous: '⏮', toggle: '⏯', volume_up: '🔊', volume_down: '🔉', like: '❤️', other_playlist: '🔀', auto: '🎧' };
+  const SWIPE_KO = { swipe_left: '← 쓸기', swipe_right: '→ 쓸기', swipe_up: '↑ 쓸기', swipe_down: '↓ 쓸기' };
+  const SHOW_SECONDS = 6;
+  const HAS_NONE = () => (lastState?.counts?._none || 0) >= 20; // 평소 모습 샘플이 있으면 그 단계는 건너뜀
+
+  const camHome = { parent: $('camCard').parentNode, next: $('camCard').nextSibling };
+  function mountCam(inWiz) {
+    const cam = $('camCard');
+    if (inWiz) $('wizCam').append(cam);
+    else camHome.parent.insertBefore(cam, camHome.next);
+    cam.classList.remove('rec', 'hit');
+    if (piOnline) connectCam();
+  }
+  const wizSteps = (i) => [...$('wizSteps').children].forEach((s, k) => { s.classList.toggle('on', k === i); s.classList.toggle('done', k < i); });
+  const wizPage = (p) => document.querySelectorAll('.wiz-page').forEach((x) => x.classList.toggle('on', x.dataset.w === p));
+  function wizText({ say, tip = '', big = '', status = '', bad = false }) {
+    $('wizSay').textContent = say;
+    $('wizTip').textContent = tip;
+    $('wizBig').textContent = big;
+    $('wizBig').classList.remove('hit');
+    $('wizStatus').textContent = status;
+    $('wizStatus').classList.toggle('bad', bad);
+  }
+  // 버튼을 보여 주고 누른 것의 key 를 돌려줌 (창을 닫으면 null)
+  function wizAsk(buttons) {
+    return new Promise((resolve) => {
+      $('wizBtns').innerHTML = buttons.map(([key, label, primary]) => `<button data-k="${key}" class="${primary ? 'primary big' : 'big'}">${label}</button>`).join('');
+      $('wizBtns').onclick = (e) => { const k = e.target.closest('button')?.dataset.k; if (k) { $('wizBtns').innerHTML = ''; resolve(k); } };
+      wiz.cancelAsk = () => resolve(null);
+    });
+  }
+
+  function wizOptions() {
+    const learned = new Set(lastState?.classes || []);
+    const tag = (g) => (g && learned.has(g) ? '<small class="ok">등록됨 · 더 잘 알아보게</small>' : null);
+    wiz.opts.g = rowsOf('genres').map((row) => ({ kind: 'genre', label: val(row, '.genre'), gesture: val(row, '.gesture') })).filter((x) => x.label);
+    wiz.opts.c = Object.keys(CONTROL_ICON).filter((a) => a in actions).map((action) => {
+      const rows = rowsOf('controls').filter((r) => val(r, '.action') === action);
+      const own = rows.find((r) => !val(r, '.gesture').startsWith('swipe_'));
+      const swipe = rows.find((r) => val(r, '.gesture').startsWith('swipe_'));
+      return { kind: 'control', action, label: actions[action], gesture: own ? val(own, '.gesture') : '', swipe: swipe ? val(swipe, '.gesture') : '' };
+    });
+    $('wizGenres').innerHTML = wiz.opts.g.map((x, i) => `<button data-g="${i}"><b>🎵 ${esc(x.label)}</b>${tag(x.gesture) || '<small>아직 동작 없음</small>'}</button>`).join('');
+    $('wizControls').innerHTML = wiz.opts.c.map((x, i) => `<button data-c="${i}"><b>${CONTROL_ICON[x.action]} ${esc(x.label)}</b>${tag(x.gesture) || `<small>${x.swipe ? `지금은 ${SWIPE_KO[x.swipe] || x.swipe}` : '아직 동작 없음'}</small>`}</button>`).join('');
+    const camOk = piOnline;
+    $('wizCamWarn').innerHTML = camOk ? '' : `카메라가 연결 안 됐어요. 먼저 "기본" 탭에서 카메라를 골라 주세요. <button id="wizToCam">카메라 고르기</button>`;
+    document.querySelector('[data-w="pick"]').classList.toggle('wiz-off', !camOk);
+    if (!camOk) $('wizToCam').onclick = () => { wizClose(); showTab('basic'); };
+  }
+
+  // 겹치지 않는 제스처 이름 (설정에 있는 이름 + 이미 녹화된 이름 피해서)
+  function freshName(base) {
+    const used = new Set([...knownGestures(), ...Object.keys(lastState?.counts || {})]);
+    let n = base, k = 2;
+    while (used.has(n)) n = `${base}${k++}`;
+    return n;
+  }
+  const slugGenre = (label) => GENRE_SLUG[label.trim().toLowerCase()] || label.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'genre';
+
+  function wizOpen() {
+    $('wiz').hidden = false;
+    wiz.run++;
+    wizSteps(0);
+    wizPage('pick');
+    $('wizNewGenre').value = '';
+    wizOptions();
+  }
+  function wizClose() {
+    wiz.run++;
+    wiz.cancelAsk?.();
+    $('wiz').hidden = true;
+    $('wizBtns').innerHTML = '';
+    mountCam(false);
+    api.practice?.(false);
+  }
+  $('wizOpen').onclick = wizOpen;
+  $('wizClose').onclick = wizClose;
+  window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('wiz').hidden) wizClose(); });
+  $('wizGenres').onclick = (e) => { const i = e.target.closest('button')?.dataset.g; if (i != null) wizChoose(wiz.opts.g[i]); };
+  $('wizControls').onclick = (e) => { const i = e.target.closest('button')?.dataset.c; if (i != null) wizChoose(wiz.opts.c[i]); };
+  $('wizNewGo').onclick = () => {
+    const label = $('wizNewGenre').value.trim();
+    if (!label) return $('wizNewGenre').focus();
+    const same = wiz.opts.g.find((x) => x.label === label);
+    wizChoose(same || { kind: 'genre', label, gesture: '', isNew: true });
+  };
+  $('wizNewGenre').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('wizNewGo').click(); });
+
+  function wizChoose(t) {
+    wiz.target = t;
+    wiz.name = t.gesture || freshName(t.kind === 'genre' ? slugGenre(t.label) : CONTROL_SLUG[t.action] || t.action);
+    $('wizFor').textContent = t.kind === 'genre' ? `🎵 ${t.label} 틀기` : `${CONTROL_ICON[t.action]} ${t.label}`;
+    wizFlow();
+  }
+
+  // /api/state 를 직접 물어봄 (녹화 · 학습 진행을 빨리 보려고)
+  async function piState() {
+    const st = await api.pi('/api/state');
+    if (st && st.counts) { lastState = st; drawPi(st); return st; }
+    return null;
+  }
+
+  // 한 번 녹화하고 끝날 때까지 기다림 → 새로 모은 개수 (창을 닫으면 null)
+  async function wizRecord(name, seconds, alive) {
+    const before = lastState?.counts?.[name] || 0;
+    const r = await api.pi('/api/record', { name, seconds });
+    if (!r.ok) return { error: r.reason || '녹화를 시작하지 못했어요' };
+    const cam = $('camCard');
+    let seen = false;
+    const until = Date.now() + (seconds + 8) * 1000;
+    while (alive()) {
+      const st = await piState();
+      const rec = st?.recording;
+      if (rec) {
+        seen = true;
+        cam.classList.toggle('rec', rec.countdown <= 0);
+        $('wizBig').textContent = rec.countdown > 0 ? `${Math.ceil(rec.countdown)}` : '● 녹화 중';
+        $('wizStatus').textContent = rec.countdown > 0 ? '자세를 잡아 주세요' : `${rec.got}장 모았어요 · 그대로 유지`;
+      } else if ((seen && st) || Date.now() > until) {
+        cam.classList.remove('rec');
+        return { got: (st?.counts?.[name] || 0) - before };
+      }
+      await sleep(200);
+    }
+    cam.classList.remove('rec');
+    return null;
+  }
+
+  async function wizFlow() {
+    const run = wiz.run;
+    const alive = () => wiz.run === run && !$('wiz').hidden;
+    mountCam(true);
+    wizPage('stage');
+
+    // 2 보여 주기: 한 번 (6초)
+    wizSteps(1);
+    const tip = `3초 세고 ${SHOW_SECONDS}초 동안 모아요. 동작을 유지한 채 위치 · 각도를 조금씩 바꿔 주면 더 잘 알아봐요.`;
+    wizText({ say: '카메라 앞에서 동작을 해 주세요', tip });
+    if ((await wizAsk([['go', '시작', true]])) !== 'go') return;
+    for (;;) {
+      const r = await wizRecord(wiz.name, SHOW_SECONDS, alive);
+      if (!r) return;
+      if (!r.error && r.got >= 8) break;
+      wizText({ say: '다시 한 번 해 볼게요', tip, bad: true,
+        status: r.error || '손이나 몸이 잘 안 보였어요. 카메라 앞으로 와서, 화면 안에 다 들어오게 해 주세요.' });
+      if ((await wizAsk([['go', '다시 녹화', true]])) !== 'go') return;
+    }
+    // 평소 모습: 샘플이 없을 때만 (있어야 가만히 있을 때 잘못 알아보지 않아요)
+    if (!HAS_NONE()) {
+      wizText({ say: '평소 모습도 한 번만', tip: '이번엔 동작을 하지 말고 평소처럼 있어 주세요. 턱 괴기 · 머리 만지기 · 폰 보기도 좋아요.' });
+      const k = await wizAsk([['go', '시작', true], ['skip', '건너뛰기']]);
+      if (k === null || !alive()) return;
+      if (k === 'go' && !(await wizRecord('_none', 6, alive))) return;
+    }
+
+    // 3 학습 + 연결
+    wizSteps(2);
+    wizText({ say: '학습하는 중…', tip: '몇 초면 끝나요.' });
+    const t = await api.pi('/api/train', {});
+    if (t && t.ok === false && t.reason) return wizText({ say: '학습을 못 했어요', status: t.reason, bad: true });
+    let seen = false, st = null;
+    const until = Date.now() + 90000;
+    while (alive() && Date.now() < until) {
+      st = await piState();
+      if (st?.training) seen = true;
+      else if (st && (seen || Date.now() > until - 87000)) break;
+      await sleep(300);
+    }
+    if (!alive()) return;
+    if (!st?.classes?.includes(wiz.name)) {
+      return wizText({ say: '학습이 잘 안 됐어요', status: st?.message || '다시 해 보세요', bad: true });
+    }
+    await wizLink();
+
+    // 4 해 보기
+    wizSteps(3);
+    api.practice?.(true);
+    wizText({ say: '해 보세요!', tip: '방금 그 동작을 해 보세요. 연습이라 음악은 안 바뀌어요. 실제로는 1초쯤 유지하면 실행돼요.', status: `연결됨: ${$('wizFor').textContent}` });
+    const done = wizAsk([['done', '완료', true], ['more', '더 녹화하기']]);
+    let hits = 0, pick = null;
+    done.then((k) => (pick = k));
+    while (alive() && pick === null) {
+      const s = lastState;
+      const hit = s?.action === wiz.name;
+      if (hit) hits++;
+      $('camCard').classList.toggle('hit', hit);
+      $('wizBig').textContent = hit ? '✓ 잘 알아봐요!' : s?.action && s.action !== '_none' ? `${s.action} 로 보여요` : hits ? '좋아요, 한 번 더!' : '…';
+      $('wizBig').classList.toggle('hit', hit);
+      await sleep(150);
+    }
+    api.practice?.(false);
+    $('camCard').classList.remove('hit');
+    if (pick === 'more') return wizFlow();
+    if (pick === 'done') wizClose();
+  }
+
+  // 설정의 장르 · 조작 목록에 이 동작을 연결 (이미 연결돼 있으면 그대로). 다른 칸의 저장 안 한 변경은 건드리지 않음
+  async function wizLink() {
+    const t = wiz.target;
+    if (t.gesture) return;
+    if (t.kind === 'genre') {
+      const g = { genre: t.label, gesture: wiz.name, query: t.label };
+      $('genres').append(genreRow(g));
+      saved = await api.save({ ...saved, genres: [...saved.genres, g] });
+    } else {
+      const c = { gesture: wiz.name, action: t.action };
+      $('controls').append(controlRow(c));
+      saved = await api.save({ ...saved, controls: [...saved.controls, c] });
+    }
+    t.gesture = wiz.name;
+    changed();
+    drawSummary();
+  }
 
   // 카메라 영상: 끊기면 5초 뒤 다시
   function connectCam() {
