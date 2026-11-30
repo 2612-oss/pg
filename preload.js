@@ -21,6 +21,7 @@ const SEND = [
   'interactive', // 마우스를 받을지(true) 뒤로 통과시킬지(false)
   'gesture', // 웹캠 인식기가 확정한 제스처 이름 ('swipe_right' 등)
   'drag', // 알약을 끌기 시작(true) / 놓음(false) → main.js 가 창을 따라 옮김
+  'quick-set', // 빠른 설정 다이얼로 바꿈 { key: 'mode' | 'source' | 'platform' | 'djMix', id }
 ];
 
 // 메인이 화면에게 보낼 수 있는 메시지 이름들
@@ -43,4 +44,5 @@ contextBridge.exposeInMainWorld('spotify', {
   on: (ch, fn) => RECV.includes(ch) && ipcRenderer.on(ch, (_e, data) => fn(data)),
   getState: () => ipcRenderer.invoke('get-state'),
   cameraAccess: () => ipcRenderer.invoke('camera-access'), // macOS 카메라 권한 요청 → true/false
+  quick: () => ipcRenderer.invoke('quick-get'), // 빠른 설정 다이얼에 보여줄 지금 값 + 고를 수 있는 것들
 });

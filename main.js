@@ -2913,6 +2913,33 @@ async function piService(action) {
   notice(out === null ? '라즈베리파이에 연결하지 못했어요 (같은 와이파이·VPN 확인)' : `라즈베리파이 인식: ${piState}`);
 }
 
+/* ---------- 빠른 설정 (노치 카메라 옆 다이얼) ----------
+   우클릭 메뉴까지 안 가도 자주 바꾸는 것만 노치에서 바로 돌려서 바꿔요: 모드 · 카메라 · 음악 앱 · DJ 장르 섞기.
+   바꾸는 방법은 우클릭 메뉴와 똑같아요 (setMode · setDjMix · saveSettings). */
+const QUICK_SOURCE_NAMES = { pi: '라즈베리파이', mac: '맥북', off: '끄기' }; // 다이얼 아래 짧은 이름
+function quickState() {
+  const list = (o, name = (v) => v) => Object.entries(o).map(([id, v]) => ({ id, name: name(v, id) }));
+  return {
+    mode: settings.mode, source: settings.source, platform: platform(), djMix: settings.dj.mix,
+    options: {
+      mode: list(MODES),
+      source: list(SOURCES, (v, id) => QUICK_SOURCE_NAMES[id] || v),
+      platform: list(PLATFORMS),
+      djMix: list(DJ_MIX, (m) => m.name),
+    },
+  };
+}
+ipcMain.handle('quick-get', quickState);
+ipcMain.on('quick-set', (_e, { key, id } = {}) => {
+  if (key === 'mode') setMode(id);
+  else if (key === 'djMix') setDjMix(id);
+  else if (key === 'source' && SOURCES[id] && settings.source !== id) {
+    // 파이 영상 주소가 아직 없으면 설정 창의 카메라 칸에서 적게 함 (우클릭 메뉴와 같음)
+    if (id === 'pi' && !loadConfig().piStream) openSettings();
+    else saveSettings({ ...settings, source: id });
+  } else if (key === 'platform' && PLATFORMS[id] && platform() !== id) saveSettings({ ...settings, platform: id });
+});
+
 ipcMain.on('context-menu', async () => {
   await Promise.race([refreshPiState(), new Promise((r) => setTimeout(r, 1500))]); // 메뉴가 늦게 뜨지 않게 1.5초까지만
   Menu.buildFromTemplate([
