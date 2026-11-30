@@ -22,29 +22,23 @@ echo "$PI_VERSION $(shasum -a 256 dist/pi-code.tar.gz | cut -d' ' -f1)" > dist/p
 echo "파이 코드 $PI_VERSION"
 ASSETS=(dist/Snaptune.dmg install.sh pi-install.sh dist/pi-code.tar.gz dist/pi-version.txt)
 [ -f dist/Snaptune-notion-assets.zip ] && ASSETS+=(dist/Snaptune-notion-assets.zip)
-NOTES="맥북 노치에 붙어서, 손짓 · 상황으로 음악을 틀어 주는 앱.
-
-### 설치
-터미널에 이 한 줄을 붙여 넣고 Enter (경고창 없이 설치 · 업데이트):
+NOTES="### 설치
+macOS 13 이상 · 애플 실리콘. 터미널에 붙여 넣고 Enter (업데이트도 같은 줄):
 
 \`\`\`bash
 curl -fsSL https://github.com/2612-oss/pg/releases/latest/download/install.sh | bash
 \`\`\`
 
-애플 실리콘(M1 이상) · macOS 13 이상.
-<details><summary>터미널 없이 dmg 로</summary>
+<details><summary>dmg 로 설치</summary>
 
-아래 Snaptune.dmg → Applications 로 끌어다 놓기 → \"열리지 않음\"이 뜨면 완료 → 시스템 설정 → 개인정보 보호 및 보안 → 맨 아래 **그래도 열기**
+Snaptune.dmg → Applications 로 끌어다 놓기 → \"열리지 않음\"이 뜨면 완료 → 시스템 설정 → 개인정보 보호 및 보안 → **그래도 열기**
 </details>
 
-### 라즈베리파이 (웹캠 인식을 파이로 할 때)
-파이 터미널에 한 줄. 처음 설치도, 예전 버전에서 넘어오는 것도 같은 줄이에요:
-
+### 라즈베리파이 (선택)
 \`\`\`bash
 curl -fsSL https://github.com/2612-oss/pg/releases/latest/download/pi-install.sh | bash
 \`\`\`
-
-이번 버전부터는 파이가 6시간마다 스스로 새 버전으로 바꿔요 (다시 칠 필요 없음)."
+한 번 깔면 6시간마다 알아서 업데이트돼요."
 if gh release view "$VERSION" -R "$REPO" >/dev/null 2>&1; then
   gh release upload "$VERSION" "${ASSETS[@]}" -R "$REPO" --clobber   # 같은 버전이면 파일만 바꿔치기
   gh release edit "$VERSION" -R "$REPO" --notes "$NOTES"
