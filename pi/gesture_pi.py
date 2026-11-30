@@ -166,6 +166,7 @@ class App:
         self.action, self.prob = None, 0.0  # 이번 프레임 판별 결과
         self.last_sent = ""
         self.seen_at = 0.0  # 마지막으로 사람(손이나 몸)이 보인 시각 — 맥의 자리 비움 감지용
+        self.busy_at = 0.0  # 마지막으로 손이 보였거나 뭔가 동작으로 보인 시각 — 이때부터 잠깐은 전력으로 인식
         self.people = None  # 화면에 보이는 사람 수 (5초마다, 상황 엔진의 혼자/여럿)
         self.recording = None  # {"name", "start", "end", "got"}
         self.training = False
@@ -274,6 +275,7 @@ class App:
             lm = self.landmarker.detect(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
             if lm.hand or lm.pose:
                 self.seen_at = now
+            self._pace(lm, now)
             center, size = palm(lm, frame.shape[1] / frame.shape[0])  # 손바닥 가운데·손 크기 (스와이프용)
 
             # 녹화 중이면 판별 대신 샘플만 모음
@@ -315,6 +317,23 @@ class App:
                 if self.debug:
                     print(f"[상태] 인식 {self.fps:4.1f}fps / 영상 {self.camera.fps:4.1f}fps  손={'O' if lm.hand else '-'} 몸={'O' if lm.pose else '-'}"
                           f"  동작={self.action}({self.prob:.0%})  진행={self.stable.progress:.0%}", flush=True)
+
+    # ---------- 렉·발열 줄이기 ----------
+    def _pace(self, lm, now):
+        """얼마나 열심히 인식할지 정해요. 책상 앞에 앉아만 있어도 몸은 늘 보이니까, 손을 기준으로 봐요.
+          동작 중  (손이 보이거나 2초 안에 뭔가 동작으로 보였음) : 전력 — 몸도 쉬지 않고 찾음
+          가만히   (사람은 있는데 손이 안 보임)                  : 몸은 0.8초에 한 번만 → 손 인식이 빨라지고 덜 뜨거움
+          아무도 없음 (3초 넘게 아무것도 안 보임)              : 1초에 3번만 보고, 몸은 1.5초에 한 번
+        녹화 중엔 늘 전력."""
+        if lm.hand or self.action or self.stable.candidate or self.recording:
+            self.busy_at = now
+        if now - self.busy_at < 2.0:
+            self.landmarker.pose_gap = 0.0
+        elif now - self.seen_at < 3.0:
+            self.landmarker.pose_gap = 0.8
+        else:
+            self.landmarker.pose_gap = 1.5
+            time.sleep(max(0.0, 1 / 3 - (time.monotonic() - now)))  # 다음 프레임까지 쉼 (그동안 카메라는 최신 프레임만 들고 있음)
 
     def close(self):
         self.fan.close()

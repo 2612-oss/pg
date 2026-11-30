@@ -11,7 +11,7 @@ settings.html — 설정 화면 (노치 우클릭 → 설정…)
 
 제스처 이름 = 인식기(웹캠/라즈베리파이)가 보내는 이름. 두 목록을 통틀어 겹치면 안 돼요.
 
-탭 6개: 기본(모드·플랫폼·카메라) / 동작 학습 / 장르 · 조작 / 상황 엔진 / 자동 / OLED  (마지막에 본 탭을 기억)
+탭 6개: 기본(모드·플랫폼·카메라) / 동작 학습 / 장르 · 조작 / DJ(상황 엔진) / 자동 / OLED  (마지막에 본 탭을 기억)
 "동작 학습" 탭은 라즈베리파이 대시보드(http://파이IP:8090/)와 같은 일을 해요.
   이름 적고 녹화 → 학습하기. 새 이름은 [장르로 추가] 를 눌러 아래 목록에 넣고 저장.
   파이와는 main.js 의 'pi:api' 가 대신 이야기해요.
@@ -268,7 +268,7 @@ settings.html — 설정 화면 (노치 우클릭 → 설정…)
       <button data-tab="basic">기본</button>
       <button data-tab="train">동작 학습</button>
       <button data-tab="links">장르 · 조작</button>
-      <button data-tab="engine">상황 엔진</button>
+      <button data-tab="engine">DJ</button>
       <button data-tab="auto">자동</button>
       <button data-tab="oled">OLED</button>
     </nav>
@@ -281,9 +281,6 @@ settings.html — 설정 화면 (노치 우클릭 → 설정…)
       <h2>모드</h2>
       <p class="lead">누르면 바로 바뀌어요 (저장 안 눌러도 돼요). 노치 우클릭 → 모드에서도 바꿀 수 있어요.</p>
       <div class="modes" id="modes"></div>
-      <div class="mix" id="djMixRow" style="display:none">
-        <span>장르 바꾸기</span><div class="seg small" id="djMix"></div>
-      </div>
       <div class="note" id="modeNote"></div>
     </div>
 
@@ -381,22 +378,25 @@ settings.html — 설정 화면 (노치 우클릭 → 설정…)
     </div>
   </section>
 
-  <!-- ===== 상황 엔진 ===== -->
+  <!-- ===== DJ (상황 엔진) — 예전 "상황 엔진 · 알아서 틀기"와 DJ 모드를 하나로 ===== -->
   <section class="page" data-page="engine">
     <div class="group">
-      <h2>상황 엔진 · 알아서 틀기</h2>
-      <p class="lead">장르를 안 골라도 지금 상황에 맞는 장르를 골라 틀고, 들은 기록으로 배워요. DJ 모드는 이 엔진이 계속 골라요.</p>
+      <h2>DJ</h2>
+      <p class="lead">켜 두면 시간 · 날씨 · 하는 일을 보고 장르를 골라 계속 틀고, 들은 기록으로 배워요. 끄려면 모드를 보통으로.</p>
+      <div class="mix" id="djMixRow" style="margin: 4px 0 14px">
+        <span>장르 바꾸기</span><div class="seg small" id="djMix"></div>
+      </div>
       <details class="more"><summary>무엇을 보고 어떻게 배우나요</summary>
         <ul>
           <li>보는 것: 요일 · 시간대 · 날씨 · 워치 · 하는 일 · 캘린더 · 혼자/여럿 · 최근에 들은 것</li>
           <li>"이럴 땐 신나는 게 / 잔잔한 게"는 모든 장르가 같이 배워서, 새로 만든 장르도 바로 그럴듯하게 골라요.</li>
           <li>틀 때마다 얼마나 들었는지 · 좋아요 · 볼륨 · 금방 바꿨는지를 점수로 남기고, 덜 들어 본 장르도 가끔 섞어서 새로 알아 가요.</li>
-          <li>제스처로 쓰려면 "장르 · 조작" 탭의 재생 조작에서 동작을 <b>알아서 틀기</b>로 고르세요. 우클릭 메뉴에도 있어요.</li>
+          <li>제스처로 쓰려면 "장르 · 조작" 탭의 재생 조작에서 동작을 <b>DJ</b>로 고르세요 (꺼져 있으면 켜고, 켜져 있으면 다른 장르로). 우클릭 메뉴 · 노치 빠른 설정에도 있어요.</li>
         </ul>
       </details>
       <div class="sit">
-        <div class="sit-now"><div><div class="sub">지금 상황</div><b id="sitNow">…</b></div><div class="grow"></div><button class="primary" id="sitPlay">지금 알아서 틀기</button></div>
-        <div><h3>지금 알아서 틀면</h3><div class="chips" id="sitRank"></div></div>
+        <div class="sit-now"><div><div class="sub">지금 상황</div><b id="sitNow">…</b></div><div class="grow"></div><button class="primary" id="sitPlay">DJ 켜기</button></div>
+        <div><h3>지금 DJ 가 고른다면</h3><div class="chips" id="sitRank"></div></div>
         <div class="sub" id="sitSignals"></div>
         <div class="fav-bar"><span class="sub" id="sitCount"></span><button id="sitAnalytics" style="height:26px">분석 열기 (지표 · 배운 것 · 기록)</button></div>
       </div>
@@ -555,16 +555,16 @@ settings.html — 설정 화면 (노치 우클릭 → 설정…)
   }
 
   // 모드: 보통 / 인식만 / DJ (main.js 의 MODES · setMode). 카드에는 한 줄, 고른 모드는 아래에 자세히
-  const MODE_SHORT = { normal: '제스처로 바로 조작해요', watch: '알아보기만 하고 조작은 안 해요', dj: '상황 엔진이 골라서 계속 틀어요' };
+  const MODE_SHORT = { normal: '제스처로 바로 조작해요', watch: '알아보기만 하고 조작은 안 해요', dj: '상황에 맞춰 알아서 계속 틀어요' };
   const MODE_NOTES = {
     normal: '제스처를 알아보면 바로 장르를 틀거나 넘기고 볼륨을 바꿔요.',
     watch: '노치에 "인식만 · 다음 곡"처럼 무엇을 했을지만 보여줘요. 동작을 연습할 때나, 수업 · 발표 중에 손이 움직여도 음악이 안 바뀌게 할 때 써요. (우클릭 → 제스처 테스트는 그대로 조작돼요)',
-    dj: '여러 장르를 섞어서 틀어요. 노래 중간엔 끊지 않아요.<ul>'
+    dj: '여러 장르를 섞어서 틀어요. 노래 중간엔 끊지 않아요. 장르 바꾸기 · 지금 상황은 <b>DJ 탭</b>에서.<ul>'
       + '<li><b>장르 바꾸기</b>: 정한 곡 수마다 곡이 끝나기 직전에 엔진이 다음 장르를 골라요. 지금 장르와 방금 튼 장르는 빼고, 지금 상황에 맞는 것 중에서</li>'
       + '<li>"한 장르 오래"면 40분 넘게 틀었는데 상황(시간대 · 하는 일 · 일정 · 혼자/여럿 · 날씨)이 바뀌거나, 90분이 넘으면 바꿔요</li>'
       + '<li>4분 안에 3곡을 금방 넘기면 → 안 맞는 거니까 바로 다른 장르로 · 새 플리는 무작위 곡부터</li>'
       + '<li>플리가 끝나면 → 이어서 · 앱에서 직접 다른 걸 틀면 → 그 곡이 끝난 뒤 엔진이 이어 가요</li>'
-      + '<li>장르 제스처 · 시간대별 장르는 안 써요. 넘김 · 좋아요 · 볼륨 · 멈춤은 그대로 (엔진이 배우는 점수). "알아서 틀기" = 다른 장르로</li>'
+      + '<li>장르 제스처 · 시간대별 장르는 안 써요. 넘김 · 좋아요 · 볼륨 · 멈춤은 그대로 (엔진이 배우는 점수). DJ 제스처 = 다른 장르로</li>'
       + '<li>곡 중간에 멈추면 그대로 두고, 다시 틀면 이어서 DJ 해요</li></ul>',
   };
   function drawModes(list) {
@@ -595,7 +595,7 @@ settings.html — 설정 화면 (노치 우클릭 → 설정…)
   }
 
   function showMode(id) {
-    $('djMixRow').style.display = id === 'dj' ? '' : 'none';
+    $('sitPlay').textContent = id === 'dj' ? '다른 장르로' : 'DJ 켜기';
     document.querySelectorAll('#modes button').forEach((b) => b.classList.toggle('on', b.dataset.id === id));
     $('modeNote').innerHTML = `<b>${names.modes[id] || ''}</b> · ${MODE_NOTES[id] || ''}`;
   }

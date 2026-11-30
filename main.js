@@ -450,8 +450,15 @@ async function control(action) {
   // 'toggle' 은 지금 상태를 보고 play / pause 중 하나로 바꿈 (제스처 하나로 재생/정지)
   // 멜론처럼 지금 상태를 모르는 플랫폼은 ⏯ 하나로 (상태를 짐작해서 틀리게 누르지 않게)
   if (action === 'toggle' && !(active !== 'spotify' && players[active].nativeToggle)) action = currentTrack?.isPlaying ? 'pause' : 'play';
-  // 어느 플랫폼이든 (장르 재생과 같은 길). DJ 가 틀고 있을 때 "알아서 틀기" = 다른 장르로 다시 골라 줘
-  if (action === 'auto') return settings.mode === 'dj' && djOwns() ? djPick('다른 장르로', { exclude: currentGenre, byUser: true }) : playAuto();
+  // DJ (예전 "알아서 틀기"): DJ 가 아니면 DJ 를 켜고 지금 바로 골라 틂 / DJ 중이면 다른 장르로. 어느 플랫폼이든 (장르 재생과 같은 길)
+  if (action === 'auto') {
+    if (settings.mode !== 'dj') {
+      setMode('dj', { start: false });
+      notice('DJ 켜짐 · 상황에 맞춰 알아서 계속 틀어요');
+      return djPick('시작', { byUser: true });
+    }
+    return djOwns() ? djPick('다른 장르로', { exclude: currentGenre, byUser: true }) : djPick('시작', { byUser: true });
+  }
   if (action === 'other_playlist') return otherPlaylist();
   // Spotify 가 아니면 그 플랫폼 담당(players/)에게 넘김
   if (active !== 'spotify') {
@@ -555,15 +562,16 @@ const CONTROL_ACTIONS = {
   volume_down: '볼륨 −',
   like: '좋아요',
   other_playlist: '같은 장르 다른 플리', // 지금 장르는 그대로, 플리만 바꾸기
-  auto: '알아서 틀기', // 상황 엔진: 지금 상황(시간·요일·날씨·워치)과 배운 기록으로 장르를 골라 틀기
+  auto: 'DJ', // DJ 켜기 (상황에 맞춰 알아서 계속) · 이미 DJ 면 다른 장르로. 예전 이름 "알아서 틀기"
 };
 
 // 모드 (우클릭 메뉴 · 설정 맨 위에서 바꿈)
 //   보통   : 제스처로 바로 조작
 //   인식만 : 제스처를 알아보기만 하고 조작은 안 함 → 노치에 "인식만 · 다음 곡"처럼 뭘 했을지만 보여줌 (연습 · 발표 중)
-//   DJ     : 상황 엔진이 고른 장르만 계속 틀어요 (아래 "DJ 모드")
+//   DJ     : 상황(시간·날씨·하는 일…)에 맞춰 알아서 계속 틀어요. 장르는 상황 엔진이 골라요 (아래 "DJ 모드")
+//            예전엔 "알아서 틀기"(한 번)와 DJ(계속)가 따로였는데, 헷갈려서 DJ 하나로 합쳤어요
 const MODES = { normal: '보통', watch: '인식만', dj: 'DJ' };
-const MODE_HELP = { normal: '제스처로 바로 조작', watch: '제스처를 알아보기만 하고 조작은 안 함', dj: '상황 엔진이 고른 노래만 계속 틀기' };
+const MODE_HELP = { normal: '제스처로 바로 조작', watch: '제스처를 알아보기만 하고 조작은 안 함', dj: '상황에 맞춰 알아서 계속 틀기' };
 // DJ 가 장르를 얼마나 자주 바꾸나 (tracks: 이만큼 틀고 다음 장르로, 0 = 한 장르를 오래)
 const DJ_MIX = { every: { name: '곡마다', tracks: 1 }, few: { name: '3곡마다', tracks: 3 }, long: { name: '한 장르 오래', tracks: 0 } };
 
@@ -684,7 +692,7 @@ const SPOTIFY_GESTURES = {
   note: 'Premium 이 아니면 맥의 Spotify 앱을 켜 두세요 → 재생·넘김·볼륨·장르 재생을 앱에 직접 시켜요 (무료는 셔플).',
 };
 const gestureHelp = () => Object.fromEntries(Object.keys(PLATFORMS).map((id) =>
-  [id, { other_playlist: '같은 장르의 다른 플리', auto: '상황 엔진이 장르를 골라 틀기', ...(id === 'spotify' ? SPOTIFY_GESTURES : players[id].gestures) }]));
+  [id, { other_playlist: '같은 장르의 다른 플리', auto: 'DJ 켜기 · DJ 중이면 다른 장르로', ...(id === 'spotify' ? SPOTIFY_GESTURES : players[id].gestures) }]));
 
 function findGesture(name) {
   const genre = settings.genres.find((g) => g.gesture === name);
@@ -1181,7 +1189,7 @@ function favoritesSummary() {
    상황 엔진 — 검색도, 장르 고르기도 없이 "지금 나한테 맞는 음악"
    ============================================================
    지금 상황 = { 요일: 평일/주말, 시간대: 새벽·아침·낮·오후·저녁·밤, 날씨: 맑음·흐림·비·눈, 활동: 워치가 알려주면 }
-   "알아서 틀기"(제스처·메뉴·POST /auto)를 하면 설정의 장르마다 점수를 매겨서 하나를 골라요.
+   DJ 가 고를 때(제스처·메뉴·POST /auto · 곡이 바뀔 때) 설정의 장르마다 점수를 매겨서 하나를 골라요.
      배운 점수 : 그 상황 특징에서 그 장르를 틀었을 때의 보상 (history.jsonl → 맥락 밴딧, 아래)
      기본 점수 : 장르 이름·검색어에 상황에 어울리는 낱말이 있으면 + (예: 밤 ↔ 잔잔·재즈·lofi)
      시간대별 장르 : 지금 칸의 장르면 +
@@ -1728,7 +1736,7 @@ async function playAuto({ why = '알아서 ·', exclude = null, byUser = true, k
          N곡째가 끝나기 4초쯤 전에 다음 장르로 (다음 곡이 잠깐 나왔다 끊기지 않게 · 부드러운 전환이면 줄였다 키움)
          다음 장르는 엔진이 고르되 지금 장르와 방금 튼 장르는 빼요 (장르가 4개 이상일 때 최근 2개)
    곡 중간에 멈추면(제스처든 앱이든 자리 비움이든) 누가 멈춘 거니까 그대로 둬요. 다시 틀면 이어서 DJ.
-   앱을 켤 때 조용하면 먼저 틀지 않아요 (재생하거나 "알아서 틀기"를 하면 시작).
+   앱을 켤 때 조용하면 먼저 틀지 않아요 (재생하거나 DJ 제스처·메뉴로 켜면 바로 시작).
    장르 제스처 · 시간대별 장르는 안 써요. 넘김 · 좋아요 · 볼륨 · 멈춤은 그대로 → 엔진이 배우는 점수가 돼요 */
 const DJ_STAY_MS = 40 * 60000;
 const DJ_MAX_MS = 90 * 60000;
@@ -1813,13 +1821,14 @@ function setDjMix(mix) {
 }
 
 // 모드 바꾸기 (우클릭 메뉴 · 설정 맨 위). 설정 창의 "저장"은 모드를 안 건드려요 (창이 열린 사이 메뉴로 바꾼 걸 되돌리지 않게)
-function setMode(mode) {
+function setMode(mode, { start = true } = {}) { // start: DJ 를 켤 때 알아서 시작할지 (DJ 제스처는 바로 골라 트니까 false)
   if (!MODES[mode] || settings.mode === mode) return settings;
   saveSettings({ ...settings, mode });
   console.log(`[모드] ${MODES[mode]}`);
   broadcast('mode', mode);
   if (mode === 'watch') notice('인식만 모드 · 제스처를 알아보기만 하고 조작은 안 해요');
   else if (mode === 'normal') notice('보통 모드 · 제스처로 바로 조작해요');
+  else if (!start) {} // 부른 쪽이 바로 골라 틂
   else if (!currentTrack?.isPlaying) djPick('시작');
   else notice(djOwns() ? 'DJ 모드 · 지금 장르부터 이어 가요' : 'DJ 모드 · 이 곡이 끝나면 엔진이 고른 걸로 이어 가요');
   if (mode === 'dj') {
@@ -2338,7 +2347,7 @@ function startGestureServer() {
       return json(res, 200, { id, ready: !!id && lyricsCache.has(id), lines: (id && lyricsCache.get(id)) || null });
     }
     // 워치 등: 지금 몸 상태 → 상황 엔진 (5분 유효)  {"activity":"still|walking|running","heart":72}
-    // 알아서 틀기: POST /auto  (제스처 이름을 몰라도 됨)
+    // DJ (예전 알아서 틀기): POST /auto  (제스처 이름을 몰라도 됨)
     if (url.pathname === '/context' || url.pathname === '/auto') {
       let raw = '';
       req.on('data', (c) => { raw += c; if (raw.length > 1e4) req.destroy(); });
@@ -2996,7 +3005,8 @@ ipcMain.on('context-menu', async () => {
     ...(active !== platform()
       ? [{ label: `${PLATFORMS[platform()]} 조작으로 돌아가기`, click: () => { setActive(platform()); currentGenre = genreContext = null; broadcast('genre', null); pollSoon(); } }]
       : []),
-    { label: '알아서 틀기 (상황 엔진)', click: () => control('auto') },
+    // DJ 하나로: 꺼져 있으면 켜고 바로 틂, 켜져 있으면 다른 장르로 (끄기는 모드 → 보통)
+    { label: settings.mode === 'dj' ? 'DJ · 다른 장르로' : 'DJ 켜기 (상황에 맞춰 알아서 계속)', click: () => control('auto') },
     ...(currentGenre && settings.genres.some((g) => g.genre === currentGenre && !g.playlist)
       ? [{ label: `${currentGenre} 다른 플리로`, click: () => otherPlaylist() }]
       : []),

@@ -66,6 +66,10 @@ class Landmarker:
         self.pool = ThreadPoolExecutor(1)  # 몸 찾기를 옆 스레드에서
         self.pose_job = None  # 지금 돌고 있는 몸 찾기
         self.last_pose, self.last_pose_at = None, 0.0  # 가장 최근에 끝난 몸 결과
+        # 몸 찾기 사이 최소 간격(초). 0 이면 끝나는 대로 바로 다음 (손을 들고 동작 중일 때).
+        # 손이 안 보이고 가만히 있을 땐 gesture_pi.py 가 늘려요 → 파이가 덜 뜨거워지고 손 인식이 빨라짐
+        self.pose_gap = 0.0
+        self.pose_started = 0.0
         self.last_ts = 0
 
     def detect(self, rgb):
@@ -82,7 +86,8 @@ class Landmarker:
 
         if self.pose:
             self._collect_pose()
-            if self.pose_job is None:  # 앞의 것이 끝났으면 이번 프레임으로 새로 시작
+            if self.pose_job is None and time.monotonic() - self.pose_started >= self.pose_gap:  # 앞의 것이 끝났고 쉴 만큼 쉬었으면 새로
+                self.pose_started = time.monotonic()
                 self.pose_job = self.pool.submit(self.pose.detect_for_video, image, ts)
 
         r = self.hands.detect_for_video(image, ts)
@@ -91,7 +96,7 @@ class Landmarker:
 
         if self.pose:
             self._collect_pose()  # 손 찾는 사이에 끝났으면 그 결과를 바로 씀
-            if time.monotonic() - self.last_pose_at < 1.0:  # 너무 오래된 몸 결과는 안 씀
+            if time.monotonic() - self.last_pose_at < 1.0 + self.pose_gap:  # 너무 오래된 몸 결과는 안 씀 (쉬는 간격만큼은 봐줌)
                 out.pose = self.last_pose
         return out
 

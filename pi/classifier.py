@@ -31,6 +31,7 @@ import json
 import math
 import os
 import pickle
+import shutil
 import threading
 from collections import Counter
 from pathlib import Path
@@ -42,6 +43,9 @@ HERE = Path(os.environ.get("GESTURE_HOME") or Path(__file__).parent)
 DATA = HERE / "data" / "samples.jsonl"
 MODEL = HERE / "models" / "actions.pkl"
 NONE = "_none"
+# 배포판에 든 기본 동작 (rock · hiphop · jazz · 스와이프 4방향 · _none). 코드 폴더에 있어요.
+# 처음 설치해서 녹화한 게 하나도 없을 때만 이걸로 시작하고, 이미 녹화한 사람은 절대 안 건드려요.
+BASE = Path(__file__).parent / "base_samples.jsonl"
 
 MIN_PROB = 0.7  # 이보다 확신이 낮으면 "모르겠음"
 POSE_POINTS = [0, 11, 12, 13, 14, 15, 16, 19, 20]
@@ -233,6 +237,11 @@ class ActionClassifier:
 
     def load(self):
         if not MODEL.exists():
+            if not DATA.exists() and BASE.exists():  # 처음 설치: 기본 동작 샘플로 시작 (옆 스레드에서 학습, 그동안은 판별 안 함)
+                DATA.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(BASE, DATA)
+                print("[분류] 처음이라 기본 동작으로 학습해요 (rock · hiphop · jazz · 스와이프)…", flush=True)
+                threading.Thread(target=self.train, daemon=True).start()
             return
         with open(MODEL, "rb") as f:
             saved = pickle.load(f)
