@@ -753,7 +753,7 @@ function watchGesture(name, found, source, tag = '인식만') {
   lastWatchAt = now;
   const would = !found ? null : found.kind === 'genre' ? `${found.item.genre} 틀기` : CONTROL_ACTIONS[found.item.action];
   console.log(`[${tag}] ${name} → ${would || '연결 안 된 동작'} (조작 안 함)`);
-  broadcast('gesture', { name, kind: 'ignored', label: `${tag} · ${would || `${name} (연결 안 됨)`}`, source, sound: settings.feedback.sound });
+  broadcast('gesture', { name, kind: 'ignored', quiet: true, label: `${tag} · ${would || `${name} (연결 안 됨)`}`, source, sound: settings.feedback.sound }); // quiet: 노치를 펼치지 않음
   return { ok: false, reason: 'watch', would };
 }
 

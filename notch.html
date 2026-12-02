@@ -93,6 +93,10 @@ notch.html — 노치에 붙는 화면 (그림 + 동작)
   .free .card { border-radius: 24px; clip-path: inset(0 var(--side) calc(var(--card-h) - var(--menu-h)) var(--side) round 16px); }
   .free.strip .card { clip-path: inset(0 var(--side) calc(var(--card-h) - var(--menu-h) - var(--strip-h)) var(--side) round 16px); }
   .free.expanded .card { clip-path: inset(0 0 0 0 round 24px); }
+  /* 곡이 바뀌어 잠깐 펼칠 땐(body.lite) 카메라 칸 위까지만. --lite-cut = 아래에서 잘라낼 높이 (JS 가 잼) */
+  .expanded.lite .card { clip-path: inset(0 0 var(--lite-cut, 0px) 0 round 0 0 36px 36px); }
+  .free.expanded.lite .card { clip-path: inset(0 0 var(--lite-cut, 0px) 0 round 24px); }
+  .lite .cam-box { opacity: 0; } /* 잘린 경계에 카메라 칸 테두리가 비치지 않게. 다 펼치면 서서히 나타남 */
   body.grip { cursor: grab; } /* 알약(펼쳤으면 카드 맨 위 띠)을 잡고 끌면 옮겨짐 */
   body.dragging, body.dragging * { cursor: grabbing !important; }
   /* 말랑(젤리) 효과: JS 가 --jx(가로로 늘림) --jy(세로로 늘림) --jt(옆으로 쏠림)를 스프링으로 흔들어요. 위쪽 가운데가 기준점 */
@@ -172,6 +176,7 @@ notch.html — 노치에 붙는 화면 (그림 + 동작)
   }
   .strip:not(.expanded) .strip-text { opacity: 1; transition: opacity .25s .15s; }
   .strip-text.change { animation: slideIn .35s ease-out; }
+  .strip-text.watch { color: #f5c542; } /* 인식만 모드: "무엇을 했을지"를 노란 글씨로 잠깐 */
 
   /* ============================================================
      4. 곡 정보 줄 — 앨범커버 · 플랫폼/장르 · 제목 · 가수 · 좋아요
@@ -306,6 +311,7 @@ notch.html — 노치에 붙는 화면 (그림 + 동작)
     border-radius: 20px; overflow: hidden;
     background: #0d0d0d;
     box-shadow: inset 0 0 0 1px var(--line);
+    transition: opacity .3s .1s;
   }
   #cam {
     width: 100%; height: 100%; object-fit: cover; display: block;
@@ -590,7 +596,28 @@ notch.html — 노치에 붙는 화면 (그림 + 동작)
     replay(el, 'change');
     // 노치 아래 한 줄: 가사가 있으면 가사, 없으면 제목 · 가수
     const strip = $('stripText');
-    strip.textContent = dim && text !== '♪' && track ? `${track.title} · ${track.artist}` : text || '';
+    const line = dim && text !== '♪' && track ? `${track.title} · ${track.artist}` : text || '';
+    if (performance.now() < stripHoldUntil) { stripPending = line; return; } // 인식만 표시가 끝나면 씀
+    strip.textContent = line;
+    replay(strip, 'change');
+  }
+
+  // 노치 아래 한 줄에 잠깐 다른 글을 띄움 (인식만 모드의 "무엇을 했을지"). 끝나면 가사로 돌아감
+  let stripHoldUntil = 0;
+  let stripPending = null;
+  function flashStrip(text, ms) {
+    const strip = $('stripText');
+    if (performance.now() >= stripHoldUntil) stripPending = strip.textContent;
+    stripHoldUntil = performance.now() + ms;
+    strip.textContent = text;
+    strip.classList.add('watch');
+    replay(strip, 'change');
+  }
+  function endFlashStrip() {
+    const strip = $('stripText');
+    strip.classList.remove('watch');
+    strip.textContent = stripPending ?? '';
+    stripPending = null;
     replay(strip, 'change');
   }
 
@@ -782,7 +809,7 @@ notch.html — 노치에 붙는 화면 (그림 + 동작)
     $('notice').classList.add('on');
     clearTimeout(noticeTimer);
     noticeTimer = setTimeout(() => $('notice').classList.remove('on'), 2600);
-    peekFor(2800); // 접혀 있으면 안내를 볼 수 있게 잠깐 펼침
+    peekLite(2800); // 접혀 있으면 안내를 볼 수 있게 잠깐 펼침 (카메라 칸은 빼고. 이미 다 펼쳐져 있으면 그대로)
   }
 
   /* ============================================================
@@ -803,8 +830,31 @@ notch.html — 노치에 붙는 화면 (그림 + 동작)
     if (expanded === v) return;
     expanded = v;
     document.body.classList.toggle('expanded', v);
+    if (!v) lite = false, document.body.classList.remove('lite');
     api.send('interactive', v || overPill);
     syncStream(); // 카메라 영상은 펼쳤을 때만 받아요
+  }
+
+  // 곡이 바뀌면: 카메라 칸 없이 곡 정보 · 재생 버튼까지만 펼침. 마우스를 올리면 전부 펼침
+  let lite = false;
+  function peekLite(ms) {
+    if (expanded && !lite && hoverInside) { peekUntil = Math.max(peekUntil, performance.now() + ms); return; } // 마우스로 보고 있으면 그대로
+    // 손짓으로 다 펼쳐진 뒤 곡이 바뀌어도 → 카메라 칸은 접음
+    const card = $('card').getBoundingClientRect();
+    const ctl = document.querySelector('.controls').getBoundingClientRect();
+    document.documentElement.style.setProperty('--lite-cut', `${Math.max(0, card.bottom - ctl.bottom - 14)}px`);
+    lite = true;
+    document.body.classList.add('lite');
+    peekFor(ms);
+    syncStream(); // 이미 펼쳐져 있었으면 setExpanded 가 안 불리니 여기서 카메라 영상을 끊음
+    api.send('interactive', overPill); // 잘라낸 아래쪽(안 보이는 곳)이 클릭을 막지 않게
+  }
+  function fullExpand() {
+    if (!lite) return;
+    lite = false;
+    document.body.classList.remove('lite');
+    api.send('interactive', true);
+    syncStream();
   }
 
   function peekFor(ms) {
@@ -829,7 +879,9 @@ notch.html — 노치에 붙는 화면 (그림 + 동작)
     const inPill = e.clientX >= pr.left && e.clientX <= pr.right && e.clientY <= bottom + 4;
     // 펼친 카드 영역
     const cr = $('card').getBoundingClientRect();
-    const inCard = expanded && e.clientX >= cr.left - 4 && e.clientX <= cr.right + 4 && e.clientY <= cr.bottom + 4;
+    const cardBottom = lite ? cr.bottom - parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--lite-cut') || 0) : cr.bottom;
+    const inCard = expanded && e.clientX >= cr.left - 4 && e.clientX <= cr.right + 4 && e.clientY <= cardBottom + 4;
+    if (lite && (inCard || inPill)) fullExpand();
 
     if (inPill !== overPill) {
       overPill = inPill;
@@ -982,7 +1034,9 @@ notch.html — 노치에 붙는 화면 (그림 + 동작)
 
   // 매 프레임 확인: 곡이 있으면 아래 한 줄, 마우스가 떠난 지 0.45초면 접기
   function updateNotch(now) {
-    document.body.classList.toggle('strip', !!track);
+    const holding = now < stripHoldUntil;
+    if (!holding && $('stripText').classList.contains('watch')) endFlashStrip();
+    document.body.classList.toggle('strip', !!track || holding);
     if (expanded && !hoverInside && now > peekUntil && now - leftAt > 450) setExpanded(false);
   }
 
@@ -1029,7 +1083,7 @@ notch.html — 노치에 붙는 화면 (그림 + 동작)
   api.on('status', renderStatus); // 로그인 상태
   api.on('lyrics', (l) => { lyrics = l; lyricIdx = -2; }); // 새 곡의 가사
   api.on('notice', notice); // 짧은 안내
-  api.on('peek', () => peekFor(4500)); // 곡이 바뀜 → 잠깐 펼침
+  api.on('peek', () => peekLite(4500)); // 곡이 바뀜 → 카메라 칸 없이 잠깐 펼침
   api.on('layout', setLayout); // 모니터가 바뀌어 노치 크기가 바뀜
   api.on('platform', setPlatform); // 음악 플랫폼이 바뀜 (설정에서 바꾸거나, 유튜브로 대신 틀 때)
 
@@ -1073,7 +1127,8 @@ notch.html — 노치에 붙는 화면 (그림 + 동작)
     const badge = document.getElementById('gestureBadge');
     badge.textContent = g.label;
     replay(badge, 'show');
-    peekFor(1600);
+    if (g.quiet && !expanded) flashStrip(g.label, 2200); // 인식만: 노치는 그대로, 아래 한 줄에만 잠깐
+    else if (!g.quiet) { fullExpand(); peekFor(1600); } // 진짜 조작: 카메라 칸의 표시가 보이게 전부 펼침
     // 인식 피드백: 알약이 한 번 반짝 + 짧은 소리 (설정에서 소리를 끌 수 있음)
     document.body.dataset.fb = g.kind;
     replay(document.body, 'fb');
@@ -1126,7 +1181,7 @@ notch.html — 노치에 붙는 화면 (그림 + 동작)
 
   // 지금 상태(주소, 펼침)에 맞게 연결하거나 끊기
   function syncStream() {
-    const want = streamUrl && expanded ? streamUrl : null;
+    const want = streamUrl && expanded && !lite ? streamUrl : null; // 곡 바뀜(lite)은 카메라 칸이 안 보이니 연결 안 함
     streamJob += 1;
     if (streamStop) streamStop();
     streamStop = null;
