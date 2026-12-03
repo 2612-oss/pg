@@ -316,13 +316,23 @@ function logout() {
    ============================================================
    토큰이 만료됐으면 새로 받고, 401(인증 실패)이 오면 한 번 더 시도해요. */
 
+// 곡 · 가수 이름을 맥 언어로 받기 (안 주면 한국 노래도 영어 이름으로 와요)
+function spotifyLocale() {
+  const lang = (app.getPreferredSystemLanguages?.()[0] || app.getLocale() || 'ko-KR').replace('_', '-');
+  const [l, r] = lang.split('-');
+  return { header: lang, param: `${l.toLowerCase()}_${(r || (l === 'ko' ? 'KR' : l)).toUpperCase()}` };
+}
+
 async function spotifyApi(method, pathname, body) {
   if (Date.now() >= tokens.expires_at) await refreshToken();
+  const loc = spotifyLocale();
+  if (method === 'GET' && !/[?&]locale=/.test(pathname)) pathname += `${pathname.includes('?') ? '&' : '?'}locale=${loc.param}`;
   const call = () =>
     fetch(`https://api.spotify.com/v1${pathname}`, {
       method,
       headers: {
         Authorization: `Bearer ${tokens.access_token}`,
+        'Accept-Language': `${loc.header},${loc.header.split('-')[0]};q=0.9,en;q=0.5`,
         ...(body && { 'Content-Type': 'application/json' }),
       },
       body: body && JSON.stringify(body),
@@ -2416,26 +2426,34 @@ function parseLrc(lrc) {
   return lines.sort((a, b) => a.t - b.t);
 }
 
+// 가사 사이트가 안 받으면 8초에서 끊음 (예전엔 끝없이 기다려서 그 곡 동안 가사가 안 떴어요)
+const lrclib = (path, params) =>
+  fetch(`${LRCLIB}/${path}?${new URLSearchParams(params)}`, { headers: LRCLIB_HEADERS, signal: AbortSignal.timeout(8000) });
+
 async function findLyrics(t) {
   const artist = t.artist.split(', ')[0];
   const sec = Math.round(t.duration / 1000);
-  const q = new URLSearchParams({ track_name: t.title, artist_name: artist, album_name: t.album, duration: sec });
-  let res = await fetch(`${LRCLIB}/get?${q}`, { headers: LRCLIB_HEADERS });
+  const q = { track_name: t.title, artist_name: artist, duration: sec, ...(t.album && { album_name: t.album }) };
+  let res = await lrclib('get', q);
   if (res.ok) {
     const j = await res.json();
     if (j.syncedLyrics) return parseLrc(j.syncedLyrics);
   }
-  // 앨범명/길이가 조금 달라도 찾을 수 있게 검색으로 한 번 더
-  res = await fetch(`${LRCLIB}/search?${new URLSearchParams({ track_name: t.title, artist_name: artist })}`, {
-    headers: LRCLIB_HEADERS,
-  });
-  if (!res.ok) return null;
-  const hit = (await res.json())
+  // 앨범명/길이가 조금 달라도 찾을 수 있게 검색으로 한 번 더, 그래도 없으면 제목 + 가수 아무 데서나
+  const pick = (list) => list
     .filter((r) => r.syncedLyrics && Math.abs(r.duration - sec) <= 3)
     .sort((a, b) => Math.abs(a.duration - sec) - Math.abs(b.duration - sec))[0];
-  return hit ? parseLrc(hit.syncedLyrics) : null;
+  for (const params of [{ track_name: t.title, artist_name: artist }, { q: `${t.title.replace(/\s*[([].*?[)\]]\s*/g, ' ').trim()} ${artist}` }]) {
+    res = await lrclib('search', params);
+    if (!res.ok) continue;
+    const hit = pick(await res.json());
+    if (hit) return parseLrc(hit.syncedLyrics);
+  }
+  return null;
 }
 
+// 가사 사이트가 안 될 때(시간 초과 · 인터넷 끊김) 같은 곡이면 20초 뒤에 다시 (곡마다 3번까지)
+const lyricsTries = new Map();
 async function loadLyrics(t) {
   if (!t?.id) return broadcast('lyrics', null);
   if (!lyricsCache.has(t.id)) {
@@ -2444,11 +2462,15 @@ async function loadLyrics(t) {
       try {
         lines = await findLyrics(t);
       } catch (e) {
-        console.error('가사 검색 실패:', e.message);
+        console.error('가사 검색 실패:', e.name === 'TimeoutError' ? '가사 사이트 응답 없음' : e.message);
+        const n = (lyricsTries.get(t.id) || 0) + 1;
+        lyricsTries.set(t.id, n);
+        if (n < 3) setTimeout(() => { if (currentTrack?.id === t.id) loadLyrics(currentTrack); }, 20000);
         return broadcast('lyrics', { id: t.id, lines: null }); // 실패는 기억하지 않음
       }
     }
     lyricsCache.set(t.id, lines);
+    lyricsTries.delete(t.id);
   }
   broadcast('lyrics', { id: t.id, lines: lyricsCache.get(t.id) });
 }
