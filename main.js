@@ -2443,13 +2443,22 @@ async function findLyrics(t) {
   const pick = (list) => list
     .filter((r) => r.syncedLyrics && Math.abs(r.duration - sec) <= 3)
     .sort((a, b) => Math.abs(a.duration - sec) - Math.abs(b.duration - sec))[0];
-  for (const params of [{ track_name: t.title, artist_name: artist }, { q: `${t.title.replace(/\s*[([].*?[)\]]\s*/g, ' ').trim()} ${artist}` }]) {
+  const title = t.title.replace(/\s*[([].*?[)\]]\s*/g, ' ').trim();
+  for (const params of [{ track_name: t.title, artist_name: artist }, { q: `${title} ${artist}` }]) {
     res = await lrclib('search', params);
     if (!res.ok) continue;
     const hit = pick(await res.json());
     if (hit) return parseLrc(hit.syncedLyrics);
   }
-  return null;
+  // 가수 이름이 다른 말로 올라가 있을 때 (애플 뮤직 "검정치마" ↔ 가사 사이트 "The Black Skirts"):
+  // 가수는 빼고 제목만으로 찾되, 제목이 똑같고 길이가 2초 안으로 같은 것만
+  res = await lrclib('search', { track_name: title });
+  if (!res.ok) return null;
+  const norm = (s) => String(s || '').toLowerCase().replace(/\s*[([].*?[)\]]\s*/g, ' ').replace(/[^\p{L}\p{N}%]+/gu, '');
+  const same = (await res.json())
+    .filter((r) => r.syncedLyrics && norm(r.trackName) === norm(title) && Math.abs(r.duration - sec) <= 2)
+    .sort((a, b) => Math.abs(a.duration - sec) - Math.abs(b.duration - sec));
+  return same[0] ? parseLrc(same[0].syncedLyrics) : null;
 }
 
 // 가사 사이트가 안 될 때(시간 초과 · 인터넷 끊김) 같은 곡이면 20초 뒤에 다시 (곡마다 3번까지)
