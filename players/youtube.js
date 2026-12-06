@@ -50,7 +50,7 @@ const JS_NOW = `(() => {
     title: (md && md.title) || document.title.replace(/ - YouTube( Music)?$/, ''),
     artist: (md && md.artist) || '', album: (md && md.album) || '', art,
     paused: v.paused, pos: v.currentTime || 0, dur: isFinite(v.duration) ? v.duration : 0,
-    ad: !!document.querySelector('.ad-showing'), liked,
+    ad: !!document.querySelector('.ad-showing'), liked, music,
   };
 })()`;
 
@@ -209,6 +209,7 @@ function createYouTube({ music = false } = {}) {
         image: s.art || `https://i.ytimg.com/vi/${s.id}/hqdefault.jpg`,
         isPlaying: !s.paused, progress: Math.round(s.pos * 1000), duration: Math.round(s.dur * 1000),
         liked: s.liked,
+        video: !s.music, // 일반 유튜브 영상: 제목이 "가수 - 곡 [MV]" 처럼 섞여 있어서 가사 찾을 때 나눠 읽음
       };
     },
 

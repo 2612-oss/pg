@@ -2430,7 +2430,37 @@ function parseLrc(lrc) {
 const lrclib = (path, params) =>
   fetch(`${LRCLIB}/${path}?${new URLSearchParams(params)}`, { headers: LRCLIB_HEADERS, signal: AbortSignal.timeout(8000) });
 
+// 유튜브 영상 제목 → 가수 · 곡 후보들
+//   "[MV] IU(아이유) _ Good day(좋은 날)" → 가수 IU / 아이유, 곡 Good day / 좋은 날
+//   "검정치마 - 99% (Official Audio)" → 검정치마 / 99%      채널 "검정치마 - Topic" 이면 제목이 곧 곡
+function videoSongs(title, channel) {
+  let s = String(title || '').replace(/\s[|｜].*$/, ' ');
+  s = s.replace(/[\[【「『〈][^\]】」』〉]*[\]】」』〉]/g, ' '); // [MV] 【가사】
+  s = s.replace(/\(([^()]*?(official|m\/?v|lyric|audio|video|visualizer|가사|live|라이브|ver\.?|4k|hd)[^()]*)\)/gi, ' ');
+  s = s.replace(/\b(official\s+(music\s+)?(video|audio)|music\s+video|lyric\s+video|m\/v|mv|lyrics?)\b/gi, ' ').replace(/\s+/g, ' ').trim();
+  const parts = s.split(/\s+[-–—_]\s+|\s*_\s*/);
+  let artist, song;
+  if (parts.length >= 2) [artist, song] = [parts[0], parts.slice(1).join(' ')];
+  else [artist, song] = [String(channel || '').replace(/\s*-\s*topic$/i, '').replace(/vevo|official|공식/gi, ''), s];
+  const both = (x) => { // "IU(아이유)" → ["IU", "아이유"]
+    const inner = (x.match(/\(([^()]+)\)/) || [])[1];
+    return [...new Set([x.replace(/\s*\([^()]*\)\s*/g, ' ').replace(/["“”]/g, '').trim(), inner?.trim()].filter(Boolean))];
+  };
+  const out = [];
+  for (const a of both(artist)) for (const t of both(song)) out.push({ artist: a, title: t });
+  return out.slice(0, 4);
+}
+
 async function findLyrics(t) {
+  if (!t.video) return findLyricsFor(t);
+  for (const v of videoSongs(t.title, t.artist)) {
+    const lines = await findLyricsFor({ ...t, ...v, album: '' });
+    if (lines) return lines;
+  }
+  return null;
+}
+
+async function findLyricsFor(t) {
   const artist = t.artist.split(', ')[0];
   const sec = Math.round(t.duration / 1000);
   const q = { track_name: t.title, artist_name: artist, duration: sec, ...(t.album && { album_name: t.album }) };
@@ -2467,7 +2497,8 @@ async function loadLyrics(t) {
   if (!t?.id) return broadcast('lyrics', null);
   if (!lyricsCache.has(t.id)) {
     let lines = null;
-    if (t.title && t.artist && t.duration) { // 제목·가수·길이를 알아야 찾을 수 있음
+    // 제목·가수·길이를 알아야 찾을 수 있음. 광고 · 12분 넘는 믹스 영상은 한 곡이 아니라서 안 찾음
+    if (t.title && t.artist && t.duration && t.id !== 'yt:ad' && !(t.video && t.duration > 12 * 60000)) {
       try {
         lines = await findLyrics(t);
       } catch (e) {
