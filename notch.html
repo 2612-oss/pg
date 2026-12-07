@@ -50,6 +50,7 @@ notch.html — 노치에 붙는 화면 (그림 + 동작)
     --pill-w: calc(var(--notch-w) + var(--pill-side) * 2);
     --card-w: 360px; /* 펼쳤을 때 카드 크기 (main.js 의 NOTCH_PANEL_W, NOTCH_CARD_H 와 같게) */
     --card-h: 380px;
+    --dx: 0px; /* 떠 있는 알약을 옆 벽 쪽으로 민 만큼 (main.js 가 알려줌. 카드는 화면 안쪽으로 펼쳐짐) */
     transition: --accent .8s;
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -90,12 +91,21 @@ notch.html — 노치에 붙는 화면 (그림 + 동작)
     transition: clip-path .5s cubic-bezier(.25, 1.25, .45, 1); /* 펼칠 땐 살짝 튕기게 */
   }
   /* 노치에서 떼어 옮겼을 때 (body.free): 진짜 노치가 없으니 위 모서리까지 둥근, 떠 있는 알약 */
-  .free .card { border-radius: 24px; clip-path: inset(0 var(--side) calc(var(--card-h) - var(--menu-h)) var(--side) round 16px); }
-  .free.strip .card { clip-path: inset(0 var(--side) calc(var(--card-h) - var(--menu-h) - var(--strip-h)) var(--side) round 16px); }
+  .free .card { border-radius: 24px; clip-path: inset(0 calc(var(--side) - var(--dx)) calc(var(--card-h) - var(--menu-h)) calc(var(--side) + var(--dx)) round 16px); }
+  .free.strip .card { clip-path: inset(0 calc(var(--side) - var(--dx)) calc(var(--card-h) - var(--menu-h) - var(--strip-h)) calc(var(--side) + var(--dx)) round 16px); }
   .free.expanded .card { clip-path: inset(0 0 0 0 round 24px); }
+  /* 바닥에 붙였을 때 (body.up): 알약이 카드 맨 아래, 위로 펼쳐짐. 카메라 칸은 맨 위로 */
+  .free.up .card { padding-top: 0; padding-bottom: var(--menu-h); clip-path: inset(calc(var(--card-h) - var(--menu-h)) calc(var(--side) - var(--dx)) 0 calc(var(--side) + var(--dx)) round 16px); }
+  .free.up.strip .card { clip-path: inset(calc(var(--card-h) - var(--menu-h) - var(--strip-h)) calc(var(--side) - var(--dx)) 0 calc(var(--side) + var(--dx)) round 16px); }
+  .free.up.expanded .card { clip-path: inset(0 0 0 0 round 24px); }
+  .up .pill { top: calc(var(--card-h) - var(--menu-h)); }
+  .up .strip-text { top: calc(var(--card-h) - var(--menu-h) - var(--strip-h)); }
+  .up .cam-box { order: -1; margin: 0 0 10px; }
+  .up .bg { -webkit-mask-image: linear-gradient(to top, #000 0%, rgba(0,0,0,.35) 45%, transparent 78%); }
   /* 곡이 바뀌어 잠깐 펼칠 땐(body.lite) 카메라 칸 위까지만. --lite-cut = 아래에서 잘라낼 높이 (JS 가 잼) */
   .expanded.lite .card { clip-path: inset(0 0 var(--lite-cut, 0px) 0 round 0 0 36px 36px); }
   .free.expanded.lite .card { clip-path: inset(0 0 var(--lite-cut, 0px) 0 round 24px); }
+  .free.up.expanded.lite .card { clip-path: inset(var(--lite-cut, 0px) 0 0 0 round 24px); } /* 위로 펼쳤으면 위(카메라 칸)를 잘라냄 */
   .lite .cam-box { opacity: 0; } /* 잘린 경계에 카메라 칸 테두리가 비치지 않게. 다 펼치면 서서히 나타남 */
   body.grip { cursor: grab; } /* 알약(펼쳤으면 카드 맨 위 띠)을 잡고 끌면 옮겨짐 */
   body.dragging, body.dragging * { cursor: grabbing !important; }
@@ -103,6 +113,8 @@ notch.html — 노치에 붙는 화면 (그림 + 동작)
   .card, .pill, .strip-text { transform: translateX(var(--jt, 0px)) scale(var(--jx, 1), var(--jy, 1)); }
   .card, .pill { transform-origin: 50% 0; }
   .strip-text { transform-origin: 50% calc(var(--menu-h) * -1); }
+  .up .card, .up .pill { transform-origin: 50% 100%; } /* 바닥에 붙었으면 아래쪽이 기준점 */
+  .up .strip-text { transform-origin: 50% calc(100% + var(--menu-h)); }
   /* 노치에 붙고 떨어질 때 알약 폭·모서리가 바뀌는 것도 살짝 지나쳤다 돌아오게 (스프링 곡선) */
   body.morph .card {
     transition: clip-path .55s linear(0, 0.039, 0.139, 0.277, 0.434, 0.593, 0.741, 0.871, 0.978, 1.059, 1.115, 1.148, 1.162, 1.16, 1.147,
@@ -133,7 +145,7 @@ notch.html — 노치에 붙는 화면 (그림 + 동작)
      ============================================================ */
   .pill {
     position: absolute; left: 50%; top: 0; z-index: 20;
-    width: var(--pill-w); height: var(--menu-h); margin-left: calc(var(--pill-w) / -2);
+    width: var(--pill-w); height: var(--menu-h); margin-left: calc(var(--pill-w) / -2 + var(--dx));
     display: flex; align-items: center; justify-content: space-between;
     padding: 0 14px 0 12px;
     pointer-events: none; /* 마우스 판정은 JS 에서 직접 함 */
@@ -167,7 +179,7 @@ notch.html — 노치에 붙는 화면 (그림 + 동작)
   /* 노치 아래 한 줄 (가사 또는 제목 · 가수) */
   .strip-text {
     position: absolute; left: 50%; top: var(--menu-h); z-index: 20;
-    width: var(--pill-w); height: var(--strip-h); margin-left: calc(var(--pill-w) / -2);
+    width: var(--pill-w); height: var(--strip-h); margin-left: calc(var(--pill-w) / -2 + var(--dx));
     padding: 0 16px; pointer-events: none;
     font-size: 12px; font-weight: 600; line-height: calc(var(--strip-h) - 5px);
     text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
@@ -842,7 +854,8 @@ notch.html — 노치에 붙는 화면 (그림 + 동작)
     // 손짓으로 다 펼쳐진 뒤 곡이 바뀌어도 → 카메라 칸은 접음
     const card = $('card').getBoundingClientRect();
     const ctl = document.querySelector('.controls').getBoundingClientRect();
-    document.documentElement.style.setProperty('--lite-cut', `${Math.max(0, card.bottom - ctl.bottom - 14)}px`);
+    const cut = isUp() ? document.querySelector('.now').getBoundingClientRect().top - card.top - 14 : card.bottom - ctl.bottom - 14; // 위로 펼쳤으면 카메라 칸이 위에
+    document.documentElement.style.setProperty('--lite-cut', `${Math.max(0, cut)}px`);
     lite = true;
     document.body.classList.add('lite');
     peekFor(ms);
@@ -863,10 +876,13 @@ notch.html — 노치에 붙는 화면 (그림 + 동작)
     setExpanded(true);
   }
 
+  const isUp = () => document.body.classList.contains('up');
   function setLayout(l) {
     const wasFree = document.body.classList.contains('free');
     document.documentElement.style.setProperty('--menu-h', `${l.menuH}px`);
     document.documentElement.style.setProperty('--notch-w', `${l.notchW}px`);
+    document.documentElement.style.setProperty('--dx', `${l.dx || 0}px`); // 옆 벽에 붙임
+    document.body.classList.toggle('up', !!l.up); // 바닥에 붙임 → 위로 펼침
     document.body.classList.toggle('free', !!l.free); // 노치에서 떼어 옮긴 상태
     if (setLayout.seen && wasFree !== !!l.free) jellyMorph(!!l.free); // 붙거나 떨어지는 순간 출렁
     setLayout.seen = true;
@@ -874,13 +890,18 @@ notch.html — 노치에 붙는 화면 (그림 + 동작)
 
   window.addEventListener('mousemove', (e) => {
     // 알약 영역 (아래 한 줄이 보이면 그만큼 아래까지)
+    // 바닥에 붙어 위로 펼칠 땐(isUp) 위아래가 거꾸로: 한 줄은 알약 위, 카드는 알약에서 위로
+    const up = isUp();
     const pr = $('pill').getBoundingClientRect();
-    const bottom = document.body.classList.contains('strip') ? $('stripText').getBoundingClientRect().bottom : pr.bottom;
-    const inPill = e.clientX >= pr.left && e.clientX <= pr.right && e.clientY <= bottom + 4;
+    const sr = $('stripText').getBoundingClientRect();
+    const strip = document.body.classList.contains('strip');
+    const inPill = e.clientX >= pr.left && e.clientX <= pr.right
+      && (up ? e.clientY >= (strip ? sr.top : pr.top) - 4 : e.clientY <= (strip ? sr.bottom : pr.bottom) + 4);
     // 펼친 카드 영역
     const cr = $('card').getBoundingClientRect();
-    const cardBottom = lite ? cr.bottom - parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--lite-cut') || 0) : cr.bottom;
-    const inCard = expanded && e.clientX >= cr.left - 4 && e.clientX <= cr.right + 4 && e.clientY <= cardBottom + 4;
+    const cut = lite ? parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--lite-cut') || 0) : 0;
+    const inCard = expanded && e.clientX >= cr.left - 4 && e.clientX <= cr.right + 4
+      && (up ? e.clientY >= cr.top + cut - 4 : e.clientY <= cr.bottom - cut + 4);
     if (lite && (inCard || inPill)) fullExpand();
 
     if (inPill !== overPill) {

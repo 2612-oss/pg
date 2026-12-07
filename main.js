@@ -62,6 +62,7 @@ const NOTCH_PANEL_W = 360;
 const NOTCH_CARD_H = 380;
 const FREE_NOTCH_W = 110; // 노치에서 떼어 옮겼을 때 알약 가운데 빈 폭 (진짜 노치가 없으니 좁게)
 const FREE_PILL_H = 32; // 옮겼을 때 알약 높이
+const FREE_PILL_W = FREE_NOTCH_W + 46 * 2; // 옮겼을 때 알약 폭 (notch.html 의 --pill-side 46px 양옆)
 const SNAP = { x: 60, y: 50 }; // 노치 자리에서 이만큼(px) 안에 놓으면 다시 노치에 붙음
 
 let notchWin = null;
@@ -2460,7 +2461,49 @@ async function findLyrics(t) {
   return null;
 }
 
+// 가사 출처 ① lrclib → 없으면 ② 넷이즈 클라우드 뮤직 (한국 곡도 시간 맞춘 가사가 많음)
+// 애플 뮤직 곡은 lrclib 에 글자만 있고 시간이 없는 경우가 많아서 (예: 10CM "서울의 잠 못 이루는 밤") ②가 필요했어요.
+// 한쪽이 응답이 없어도 다른 쪽은 해 보고, 둘 다 안 되면 그때 실패로 (20초 뒤 다시)
 async function findLyricsFor(t) {
+  let err = null;
+  for (const from of [fromLrclib, fromNetease]) {
+    try {
+      const lines = await from(t);
+      if (lines?.length) return lines;
+    } catch (e) { err = e; }
+  }
+  if (err) throw err;
+  return null;
+}
+
+const lyricNorm = (s) => String(s || '').toLowerCase().replace(/\s*[([].*?[)\]]\s*/g, ' ').replace(/[^\p{L}\p{N}%]+/gu, '');
+const NETEASE = 'https://music.163.com/api';
+const netease = (path, params) =>
+  fetch(`${NETEASE}/${path}?${new URLSearchParams(params)}`, { headers: { 'User-Agent': 'Mozilla/5.0', Referer: 'https://music.163.com/' }, signal: AbortSignal.timeout(8000) });
+
+async function fromNetease(t) {
+  const sec = t.duration / 1000;
+  const title = t.title.replace(/\s*[([].*?[)\]]\s*/g, ' ').trim();
+  const want = lyricNorm(title);
+  const res = await netease('search/get', { s: `${title} ${t.artist.split(', ')[0]}`, type: 1, limit: 15 });
+  if (!res.ok) return null;
+  const songs = ((await res.json()).result?.songs || [])
+    .filter((s) => Math.abs(s.duration / 1000 - sec) <= 3 && !/\b(inst|instrumental|mr)\b|반주/i.test(s.name))
+    .filter((s) => { const n = lyricNorm(s.name); return n && want && (n === want || n.includes(want) || want.includes(n)); })
+    .sort((a, b) => (lyricNorm(b.name) === want) - (lyricNorm(a.name) === want) || Math.abs(a.duration / 1000 - sec) - Math.abs(b.duration / 1000 - sec));
+  for (const s of songs.slice(0, 2)) {
+    const r = await netease('song/lyric', { id: s.id, lv: 1, tv: -1 });
+    if (!r.ok) continue;
+    const lrc = (await r.json()).lrc?.lyric;
+    if (!lrc || /纯音乐/.test(lrc)) continue;
+    // 맨 앞 "作词 : …" 같은 만든 사람 줄은 빼기
+    const lines = parseLrc(lrc).filter((l) => !/^(作词|作曲|编曲|制作人?|词|曲|演唱|和声|混音|监制|lyricist|composer|arranger|producer|lyrics|music)\s*[:：]/i.test(l.text));
+    if (lines.some((l) => l.text)) return lines;
+  }
+  return null;
+}
+
+async function fromLrclib(t) {
   const artist = t.artist.split(', ')[0];
   const sec = Math.round(t.duration / 1000);
   const q = { track_name: t.title, artist_name: artist, duration: sec, ...(t.album && { album_name: t.album }) };
@@ -2484,7 +2527,7 @@ async function findLyricsFor(t) {
   // 가수는 빼고 제목만으로 찾되, 제목이 똑같고 길이가 2초 안으로 같은 것만
   res = await lrclib('search', { track_name: title });
   if (!res.ok) return null;
-  const norm = (s) => String(s || '').toLowerCase().replace(/\s*[([].*?[)\]]\s*/g, ' ').replace(/[^\p{L}\p{N}%]+/gu, '');
+  const norm = lyricNorm;
   const same = (await res.json())
     .filter((r) => r.syncedLyrics && norm(r.trackName) === norm(title) && Math.abs(r.duration - sec) <= 2)
     .sort((a, b) => Math.abs(a.duration - sec) - Math.abs(b.duration - sec));
@@ -2656,13 +2699,28 @@ function notchHome() {
   return { x: Math.round(d.bounds.x + d.bounds.width / 2 - width / 2), y: d.bounds.y, menuH: bar >= 24 ? bar : 32 };
 }
 
-// 옮긴 자리를 화면 안으로: 펼친 카드가 잘리지 않고, 메뉴바를 가리지 않게 (모니터를 빼면 남은 화면 안으로)
+/* 떠 있는 알약의 자리는 "알약이 창 맨 위 가운데에 있다고 친 창 자리"(v)로 기억해요.
+   알약만 화면 안에 있으면 되니 벽·바닥 끝까지 옮길 수 있고, 실제 창은 realOf 가 펼친 카드가 안 잘리게 놓아요.
+     옆 벽에 붙으면 : 창은 화면 안에 멈추고 알약만 벽 쪽으로 밀림(dx) → 카드는 안쪽으로 펼쳐짐
+     바닥에 붙으면  : 알약을 카드 맨 아래에 두고 위로 펼쳐짐(up) */
+const freeDisplay = (x, y) => screen.getDisplayNearestPoint({ x: Math.round(x + NOTCH_PAD + NOTCH_PANEL_W / 2), y: Math.round(y + FREE_PILL_H / 2) });
+
+// 옮긴 자리를 화면 안으로: 알약이 화면 밖으로 나가거나 메뉴바를 가리지 않게 (모니터를 빼면 남은 화면 안으로)
 function clampFree(x, y) {
-  const d = screen.getDisplayNearestPoint({ x: Math.round(x + NOTCH_PAD + NOTCH_PANEL_W / 2), y: Math.round(y + FREE_PILL_H / 2) });
-  const wa = d.workArea;
-  const cx = Math.min(Math.max(x, wa.x - NOTCH_PAD + 6), wa.x + wa.width - NOTCH_PAD - NOTCH_PANEL_W - 6);
-  const cy = Math.min(Math.max(y, wa.y + 6), wa.y + wa.height - NOTCH_CARD_H - 6);
+  const wa = freeDisplay(x, y).workArea;
+  const side = (NOTCH_PANEL_W - FREE_PILL_W) / 2; // 창 왼쪽 끝 ~ 알약 왼쪽 끝 = NOTCH_PAD + side
+  const cx = Math.min(Math.max(x, wa.x + 6 - NOTCH_PAD - side), wa.x + wa.width - 6 - NOTCH_PAD - side - FREE_PILL_W);
+  const cy = Math.min(Math.max(y, wa.y + 6), wa.y + wa.height - FREE_PILL_H - 6);
   return { x: Math.round(cx), y: Math.round(cy) };
+}
+
+// 알약 자리(v) → 실제 창 자리 + 알약을 옆으로 민 만큼(dx) + 위로 펼칠지(up). 노치에 붙어 있으면 그대로
+function realOf(v, free) {
+  if (!free) return { x: Math.round(v.x), y: Math.round(v.y), dx: 0, up: false };
+  const wa = freeDisplay(v.x, v.y).workArea;
+  const x = Math.min(Math.max(v.x, wa.x - NOTCH_PAD + 6), wa.x + wa.width - NOTCH_PAD - NOTCH_PANEL_W - 6);
+  const up = v.y > wa.y + wa.height - NOTCH_CARD_H - 6; // 아래로 펼치면 잘림 → 위로
+  return { x: Math.round(x), y: Math.round(up ? v.y + FREE_PILL_H - NOTCH_CARD_H : v.y), dx: Math.round(v.x - x), up };
 }
 
 // 노치 창 자리 · 크기. 알약을 끌어서 옮겼으면 userData/config.json 의 notchPos { x, y } (없으면 노치)
@@ -2670,15 +2728,18 @@ function notchLayout() {
   const size = { width: NOTCH_PANEL_W + NOTCH_PAD * 2, height: NOTCH_CARD_H + 16 };
   const pos = loadConfig().notchPos;
   if (pos && Number.isFinite(pos.x) && Number.isFinite(pos.y)) {
-    return { ...clampFree(pos.x, pos.y), ...size, menuH: FREE_PILL_H, notchW: FREE_NOTCH_W, free: true };
+    const v = clampFree(pos.x, pos.y);
+    return { ...realOf(v, true), v, ...size, menuH: FREE_PILL_H, notchW: FREE_NOTCH_W, free: true };
   }
   const home = notchHome();
-  return { ...home, ...size, notchW: loadConfig().notchWidth || NOTCH_DEFAULT_W, free: false };
+  return { ...home, dx: 0, up: false, v: { x: home.x, y: home.y }, ...size, notchW: loadConfig().notchWidth || NOTCH_DEFAULT_W, free: false };
 }
-const layoutMsg = (L) => ({ menuH: L.menuH, notchW: L.notchW, free: L.free });
+const layoutMsg = (L) => ({ menuH: L.menuH, notchW: L.notchW, free: L.free, dx: L.dx || 0, up: !!L.up });
+let virt = null; // 지금 알약 자리 (v). 끌기를 시작할 때 여기서 출발
 
 function createNotch() {
   const L = notchLayout();
+  virt = L.v;
   notchWin = new BrowserWindow({
     x: L.x,
     y: L.y,
@@ -2713,6 +2774,7 @@ function createNotch() {
 function placeNotch() {
   if (!notchWin || notchWin.isDestroyed()) return;
   const L = notchLayout();
+  virt = L.v;
   notchWin.setBounds({ x: L.x, y: L.y, width: L.width, height: L.height });
   notchWin.webContents.send('layout', layoutMsg(L));
 }
@@ -2753,9 +2815,6 @@ function dragTick() {
       drag.snapped = snapped;
       drag.ox = drag.shown.x - target.x; // 지금 보이는 자리에서 출발해 새 목표로 미끄러짐
       drag.oy = drag.shown.y - target.y;
-      notchWin.webContents.send('layout', snapped
-        ? { menuH: home.menuH, notchW: loadConfig().notchWidth || NOTCH_DEFAULT_W, free: false }
-        : { menuH: FREE_PILL_H, notchW: FREE_NOTCH_W, free: true });
     }
     drag.target = target;
   }
@@ -2767,10 +2826,18 @@ function dragTick() {
   const top = screen.getDisplayNearestPoint(drag.target).bounds.y; // 화면 위로는 못 나감 (노치에 붙을 땐 위로 안 튀고 멈춤)
   if (drag.target.y + drag.oy < top) { drag.oy = top - drag.target.y; drag.vy = Math.max(drag.vy, 0); }
   const shown = { x: Math.round(drag.target.x + drag.ox), y: Math.round(drag.target.y + drag.oy) };
-  if (shown.x !== drag.shown.x || shown.y !== drag.shown.y) {
-    notchWin.setPosition(shown.x, shown.y);
+  if (shown.x !== drag.shown.x || shown.y !== drag.shown.y || !drag.sent) {
+    const r = realOf(shown, !drag.snapped);
+    const msg = drag.snapped
+      ? { menuH: notchHome().menuH, notchW: loadConfig().notchWidth || NOTCH_DEFAULT_W, free: false, dx: 0, up: false }
+      : { menuH: FREE_PILL_H, notchW: FREE_NOTCH_W, free: true, dx: r.dx, up: r.up };
+    const key = JSON.stringify(msg);
+    if (key !== drag.sent) { notchWin.webContents.send('layout', msg); drag.sent = key; } // 붙음/떨어짐 · 벽에서 민 만큼 · 위로 펼침
+    const [wx, wy] = notchWin.getPosition();
+    if (wx !== r.x || wy !== r.y) notchWin.setPosition(r.x, r.y);
+    if (shown.x !== drag.shown.x || shown.y !== drag.shown.y) drag.moved = true;
     drag.shown = shown;
-    drag.moved = true;
+    virt = shown;
   }
   const settled = Math.hypot(drag.ox, drag.oy) < 0.5 && Math.hypot(drag.vx, drag.vy) < 8;
   if (drag.released && settled) finishDrag();
@@ -2796,7 +2863,7 @@ ipcMain.on('drag', (_e, on) => {
   if (!notchWin) return;
   if (drag) { if (!drag.released) return; finishDrag(); } // 출렁이는 중에 다시 잡음
   const c = screen.getCursorScreenPoint();
-  const [x, y] = notchWin.getPosition();
+  const { x, y } = virt || notchLayout().v;
   notchWin.setIgnoreMouseEvents(false); // 끄는 동안은 마우스를 계속 받음 (놓는 순간을 놓치지 않게)
   startMover({ cx: c.x, cy: c.y, x, y, snapped: !notchLayout().free, target: { x, y }, shown: { x, y } });
 });
@@ -2804,9 +2871,8 @@ ipcMain.on('drag', (_e, on) => {
 function glideHome() {
   if (!notchWin || notchWin.isDestroyed()) return;
   if (drag) finishDrag();
-  const [x, y] = notchWin.getPosition();
+  const { x, y } = virt || notchLayout().v;
   const home = notchHome();
-  notchWin.webContents.send('layout', { menuH: home.menuH, notchW: loadConfig().notchWidth || NOTCH_DEFAULT_W, free: false });
   startMover({ released: true, moved: true, snapped: true, target: { x: home.x, y: home.y }, shown: { x, y }, ox: x - home.x, oy: y - home.y });
 }
 
