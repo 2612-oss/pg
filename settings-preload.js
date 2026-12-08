@@ -18,7 +18,7 @@ contextBridge.exposeInMainWorld('settingsApi', {
   setDjMix: (m) => ipcRenderer.invoke('settings:dj', m), // DJ 장르 섞기: every / few / long — 누르면 바로
   practice: (on) => ipcRenderer.invoke('settings:practice', on), // 새 동작 등록의 "해 보기": 그동안 제스처는 알려주기만 (음악 안 바뀜)
   test: (g) => ipcRenderer.invoke('settings:test', g),
-  playlists: () => ipcRenderer.invoke('spotify:playlists'), // 내 Spotify 플레이리스트 목록
+  playlists: (platform) => ipcRenderer.invoke('spotify:playlists', platform), // 그 플랫폼의 내 플레이리스트 목록 (spotify / apple / youtube / ytmusic)
   relogin: () => ipcRenderer.invoke('spotify:relogin'),
   favorites: () => ipcRenderer.invoke('fav:list'), // 알아서 만든 단골 플리
   forget: (x) => ipcRenderer.invoke('fav:forget', x),

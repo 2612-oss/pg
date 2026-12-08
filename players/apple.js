@@ -111,6 +111,38 @@ on run argv
   end tell
 end run`;
 
+// 설정 화면용: 내 플레이리스트 목록 (폴더·보관함 같은 특수 목록, 앱이 만든 "Notch · " 모음은 빼고)
+// 음악 앱이 꺼져 있으면 켜지 않고 "off"
+const MY_LISTS = `
+if application "Music" is not running then return "off"
+tell application "Music"
+  set d to (ASCII character 31)
+  set out to ""
+  repeat with p in (every user playlist whose special kind is none)
+    try
+      set pn to name of p
+      if pn does not start with "Notch · " then set out to out & (persistent ID of p) & d & pn & d & (count of tracks of p) & linefeed
+    end try
+  end repeat
+  return out
+end tell`;
+
+// 고른 내 플레이리스트를 셔플로 재생 (persistent ID 로 찾음 — 이름을 바꿔도 그대로)
+const PLAY_MINE = `
+on run argv
+  tell application "Music"
+    try
+      set p to (first user playlist whose persistent ID is (item 1 of argv))
+    on error
+      return "none"
+    end try
+    if (count of tracks of p) is 0 then return "none"
+    set shuffle enabled to true
+    play p
+    return "ok" & (ASCII character 31) & (name of p)
+  end tell
+end run`;
+
 function createApple() {
   const lastPlaylist = new Map(); // 장르 → 방금 튼 플리 이름 (다음엔 다른 걸)
   const artCache = new Map(); // 곡 id → 그림 (data: 주소) 또는 ''
@@ -202,6 +234,27 @@ function createApple() {
     async playGenre(g) {
       const terms = [...new Set([g.genre, g.query, g.query.replace(/\s+/g, ''), g.query.replace(/\s+/g, '-')])];
       const out = await osa(GENRE, [g.genre, lastPlaylist.get(g.genre) || '', ...terms], 40000);
+      if (!out || !out.startsWith('ok')) return null;
+      const name = out.split(SEP)[1];
+      lastPlaylist.set(g.genre, name);
+      return { context: name, label: name };
+    },
+
+    // 설정 화면용 내 플레이리스트 목록 → { ok, items: [{ uri: 'am:pl:<id>', name, tracks }] }
+    async playlists() {
+      const out = await osa(MY_LISTS, [], 20000);
+      if (out === 'off') return { ok: false, reason: '음악 앱을 켜고 "새로고침"을 누르면 내 플레이리스트를 불러와요' };
+      if (out == null) return { ok: false, reason: '음악 앱 목록을 못 읽었어요 · 맥이 "음악 앱을 제어해도 될까요?" 하고 물으면 허용해 주세요' };
+      const items = out.split('\n').filter(Boolean).map((line) => {
+        const [id, name, n] = line.split(SEP);
+        return { uri: `am:pl:${id}`, name, tracks: Number(n) || 0 };
+      }).filter((p) => /^am:pl:[0-9A-F]{16}$/.test(p.uri) && p.name);
+      return { ok: true, full: true, items };
+    },
+
+    // 장르에 정해 둔 내 플레이리스트 틀기. 성공하면 { context, label }, 없어졌으면 null
+    async playMine(p, g) {
+      const out = await osa(PLAY_MINE, [p.uri.slice(6)], 20000);
       if (!out || !out.startsWith('ok')) return null;
       const name = out.split(SEP)[1];
       lastPlaylist.set(g.genre, name);

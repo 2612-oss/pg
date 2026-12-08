@@ -413,7 +413,7 @@ settings.html — 설정 화면 (노치 우클릭 → 설정…)
       <details class="more"><summary>어떻게 고르나요</summary>
         <ul>
           <li>검색어로 플레이리스트를 찾아, 제목·설명이 진짜 그 장르인 것만 남기고 하나를 틀어요. 최근에 튼 5개는 빼서 매번 달라져요.</li>
-          <li>검색어 대신 <b>내 플레이리스트</b>를 고르면 그걸 무작위 곡부터 틀어요.</li>
+          <li>검색어 대신 <b>내 플레이리스트</b>를 고르면 그걸 섞어서 틀어요. Spotify · Apple Music · YouTube · YouTube Music 모두 되고, 플랫폼마다 따로 골라 둘 수 있어요 (위에서 플랫폼을 바꾸면 그 플랫폼 목록이 떠요). 멜론은 목록을 가져올 수 없어 검색어로만 틀어요.</li>
         </ul>
       </details>
       <div class="plist-bar"><span id="plistNote">내 플레이리스트 불러오는 중…</span><button id="plistReload">새로고침</button><button id="plistLogin" style="display:none">내 플리 권한 받기 (다시 로그인)</button></div>
@@ -638,9 +638,11 @@ settings.html — 설정 화면 (노치 우클릭 → 설정…)
     };
   }
   function setPlatform(id) {
+    const before = platform;
     platform = id;
     document.querySelectorAll('#platforms button').forEach((b) => b.classList.toggle('on', b.dataset.id === id));
     $('platNote').innerHTML = (PLATFORM_NOTES[id] || '') + gestureTable(id);
+    if (plistReady && before !== id) loadPlaylists(); // 장르 줄의 "내 플레이리스트"를 그 플랫폼 것으로
   }
 
   // 모드: 보통 / 인식만 / DJ (main.js 의 MODES · setMode). 카드에는 한 줄, 고른 모드는 아래에 자세히
@@ -750,12 +752,16 @@ settings.html — 설정 화면 (노치 우클릭 → 설정…)
     row.querySelector('.genre').value = g.genre || '';
     row.querySelector('.gesture').value = g.gesture || '';
     row.querySelector('.query').value = g.query || '';
-    if (g.playlist) row.dataset.playlist = JSON.stringify(g.playlist);
+    const saved = g.playlists || (g.playlist ? { spotify: g.playlist } : null);
+    if (saved) row.dataset.playlists = JSON.stringify(saved);
     fillSource(row);
     row.querySelector('.src').addEventListener('change', (e) => {
+      const map = rowPlaylists(row);
       const p = playlists.find((x) => x.uri === e.target.value);
-      if (p) row.dataset.playlist = JSON.stringify({ uri: p.uri, name: p.name, tracks: p.tracks });
-      else delete row.dataset.playlist;
+      if (p) map[platform] = { uri: p.uri, name: p.name, tracks: p.tracks, ...(p.video ? { video: p.video } : {}) };
+      else delete map[platform];
+      if (Object.keys(map).length) row.dataset.playlists = JSON.stringify(map);
+      else delete row.dataset.playlists;
       fillSource(row);
       changed();
     });
@@ -818,30 +824,45 @@ settings.html — 설정 화면 (노치 우클릭 → 설정…)
     $('schedBox').classList.toggle('off', !$('schedOn').checked);
     $('favBox').classList.toggle('off', !$('learnOn').checked);
   }
-  /* 내 Spotify 플레이리스트: 장르마다 "검색어로 찾기" 대신 고를 수 있음 */
-  let playlists = []; // [{ uri, name, tracks, owner }]
+  /* 내 플레이리스트: 장르마다 "검색어로 찾기" 대신 고를 수 있음 — 플랫폼마다 따로 (row.dataset.playlists = { spotify, apple, youtube, ytmusic }) */
+  let playlists = []; // 지금 고른 플랫폼의 목록 [{ uri, name, tracks, owner, video }]
+  let playlistsFor = null; // playlists 가 어느 플랫폼 목록인지
+  let plistReady = false; // 처음 화면을 다 그린 뒤부터 플랫폼을 바꾸면 목록을 다시 받음
+  const rowPlaylists = (row) => (row.dataset.playlists ? JSON.parse(row.dataset.playlists) : {});
   function fillSource(row) {
     const sel = row.querySelector('.src');
-    const mine = row.dataset.playlist ? JSON.parse(row.dataset.playlist) : null;
+    const mine = rowPlaylists(row)[platform] || null;
     const list = mine && !playlists.some((p) => p.uri === mine.uri) ? [mine, ...playlists] : playlists; // 목록을 아직 못 받았어도 저장된 건 보이게
+    const label = `내 ${names.platforms?.[platform] || ''} 플레이리스트`.replace('  ', ' ');
     sel.innerHTML = '<option value="">🔍 검색어로 찾기</option>' +
-      (list.length ? `<optgroup label="내 플레이리스트">${list.map((p) => `<option value="${esc(p.uri)}">${esc(p.name)}${p.tracks ? ` · ${p.tracks}곡` : ''}</option>`).join('')}</optgroup>` : '');
+      (list.length ? `<optgroup label="${esc(label)}">${list.map((p) => `<option value="${esc(p.uri)}">${esc(p.name)}${p.tracks ? ` · ${p.tracks}곡` : ''}</option>`).join('')}</optgroup>` : '');
     sel.value = mine ? mine.uri : '';
     sel.classList.toggle('mine', !!mine);
     row.querySelector('.music').classList.toggle('mine', !!mine);
   }
 
+  let plistAsk = 0; // 플랫폼을 빨리 바꿔도 마지막 것만 반영
   async function loadPlaylists() {
-    $('plistNote').textContent = '내 플레이리스트 불러오는 중…';
-    const r = await api.playlists();
+    const id = platform;
+    const ask = ++plistAsk;
+    const pname = names.platforms?.[id] || id;
+    playlists = playlistsFor === id ? playlists : [];
+    rowsOf('genres').forEach(fillSource);
+    $('plistLogin').style.display = 'none';
+    $('plistNote').textContent = `내 ${pname} 플레이리스트 불러오는 중…`;
+    const r = await api.playlists(id);
+    if (ask !== plistAsk) return;
     if (!r.ok) {
       $('plistNote').textContent = r.reason;
       return;
     }
     playlists = r.items;
-    $('plistNote').textContent = `내 플레이리스트 ${playlists.length}개 — 장르 줄의 "검색어로 찾기"를 눌러 고르면 그 플리를 무작위 곡부터 틀어요 (Spotify)`;
-    $('plistLogin').style.display = r.full ? 'none' : '';
-    if (!r.full) $('plistNote').textContent = '내 플레이리스트를 보려면 권한이 하나 더 필요해요 → 오른쪽 버튼으로 Spotify 다시 로그인 (지금은 "좋아요 표시한 곡"만 고를 수 있어요)';
+    playlistsFor = id;
+    $('plistNote').textContent = `내 ${pname} 플레이리스트 ${playlists.length}개 — 장르 줄의 "검색어로 찾기"를 눌러 고르면 ${pname}에서 그 플리를 섞어서 틀어요`;
+    if (id === 'spotify' && !r.full) {
+      $('plistLogin').style.display = '';
+      $('plistNote').textContent = '내 플레이리스트를 보려면 권한이 하나 더 필요해요 → 오른쪽 버튼으로 Spotify 다시 로그인 (지금은 "좋아요 표시한 곡"만 고를 수 있어요)';
+    }
     rowsOf('genres').forEach(fillSource);
   }
   $('plistReload').onclick = loadPlaylists;
@@ -900,7 +921,7 @@ settings.html — 설정 화면 (노치 우클릭 → 설정…)
 
   const readGenre = (row) => ({
     genre: val(row, '.genre'), gesture: val(row, '.gesture'), query: val(row, '.query'),
-    ...(row.dataset.playlist ? { playlist: JSON.parse(row.dataset.playlist) } : {}),
+    ...(row.dataset.playlists ? { playlists: JSON.parse(row.dataset.playlists) } : {}),
   });
   const readControl = (row) => ({ gesture: val(row, '.gesture'), action: val(row, '.action') });
 
@@ -965,7 +986,7 @@ settings.html — 설정 화면 (노치 우클릭 → 설정…)
     }
     for (const row of rowsOf('genres')) {
       mark(row.querySelector('.genre'), !val(row, '.genre'), '장르 이름이 비어 있어요');
-      mark(row.querySelector('.query'), !val(row, '.query') && !row.dataset.playlist, '검색어가 비어 있어요 (또는 내 플레이리스트를 고르세요)');
+      mark(row.querySelector('.query'), !val(row, '.query') && !row.dataset.playlists,'검색어가 비어 있어요 (또는 내 플레이리스트를 고르세요)');
     }
     return problem;
   }
@@ -1561,6 +1582,7 @@ settings.html — 설정 화면 (노치 우클릭 → 설정…)
     drawAll(saved);
     $('importRow').style.display = saved.source === 'mac' && hasPi ? '' : 'none';
     if (!piStream) $('camOff').textContent = '카메라가 꺼져 있어요 ("기본" 탭의 카메라에서 고르세요)';
+    plistReady = true;
     loadPlaylists();
     loadFavs();
     loadSituation();

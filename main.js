@@ -550,8 +550,9 @@ function notice(text) {
    설정(우클릭 → 설정…)에는 목록이 두 개 있고, userData 의 settings.json 에 저장돼요.
      genres   : [{ genre: '락', gesture: 'rock', query: 'rock' }]
                 → 그 제스처가 오면 query 로 Spotify 플레이리스트를 검색해서 하나를 틀어요 (기획서 1·3번)
-                { genre: '내 노동요', gesture: 'peace', playlist: { uri, name, tracks } }
-                → 검색 대신 "내 플레이리스트"를 무작위 곡부터 틀어요 (Spotify 만. 다른 플랫폼은 이름으로 검색)
+                { genre: '내 노동요', gesture: 'peace', playlists: { spotify: { uri, name, tracks }, apple: {…}, youtube: {…}, ytmusic: {…} } }
+                → 검색 대신 그 플랫폼의 "내 플레이리스트"를 틀어요 (플랫폼마다 따로 고름.
+                  고른 게 없는 플랫폼에선 그 플리 이름으로 검색. 멜론은 목록을 못 가져와서 검색만)
      controls : [{ gesture: 'swipe_right', action: 'next' }]
                 → 다음 곡, 볼륨 같은 재생 조작 (기획서 2번)
 
@@ -624,8 +625,16 @@ function loadSettings() {
   });
 }
 
-// 내 플레이리스트 또는 "좋아요 표시한 곡"
-const PLAYLIST_URI = /^spotify:(playlist:[A-Za-z0-9]{10,40}|user:[^:\s]{1,64}:collection)$/;
+// 플랫폼별 내 플레이리스트 주소 모양 (Spotify 는 "좋아요 표시한 곡"도)
+const MY_PLAYLIST_URI = {
+  spotify: /^spotify:(playlist:[A-Za-z0-9]{10,40}|user:[^:\s]{1,64}:collection)$/,
+  apple: /^am:pl:[0-9A-F]{16}$/, // 음악 앱 플레이리스트의 persistent ID
+  youtube: /^yt:pl:[A-Za-z0-9_-]{2,64}$/, // 재생목록 id
+  ytmusic: /^yt:pl:[A-Za-z0-9_-]{2,64}$/,
+};
+const PLAYLIST_URI = MY_PLAYLIST_URI.spotify;
+const myPlaylist = (g, id) => g?.playlists?.[id] || null; // 그 플랫폼에서 이 장르에 정해 둔 내 플리
+const playlistNames = (g) => Object.values(g?.playlists || {}).map((p) => p.name).join(' ');
 
 // 설정 화면에서 온 값을 믿지 말고 한 번 정리
 // (빈 칸, 이상한 동작, 두 목록을 통틀어 겹치는 제스처 이름은 뺌 — 한 제스처는 한 가지 일만)
@@ -636,13 +645,19 @@ function cleanSettings(s) {
   const genres = (Array.isArray(s.genres) ? s.genres : [])
     .map((g) => {
       const item = { genre: str(g?.genre), gesture: str(g?.gesture), query: str(g?.query) };
-      const p = g?.playlist;
-      if (p && PLAYLIST_URI.test(str(p.uri))) {
-        item.playlist = { uri: str(p.uri), name: str(p.name).slice(0, 100) || '내 플레이리스트', tracks: Math.max(0, Math.floor(Number(p.tracks)) || 0) };
+      const from = { ...(g?.playlists && typeof g.playlists === 'object' ? g.playlists : {}) };
+      if (g?.playlist && !from.spotify) from.spotify = g.playlist; // 예전 설정 (Spotify 하나만 고를 수 있던 때)
+      const mine = {};
+      for (const [id, re] of Object.entries(MY_PLAYLIST_URI)) {
+        const p = from[id];
+        if (!p || !re.test(str(p.uri))) continue;
+        mine[id] = { uri: str(p.uri), name: str(p.name).slice(0, 100) || '내 플레이리스트', tracks: Math.max(0, Math.floor(Number(p.tracks)) || 0) };
+        if (/^[A-Za-z0-9_-]{11}$/.test(str(p.video))) mine[id].video = str(p.video); // 유튜브: 첫 영상
       }
+      if (Object.keys(mine).length) item.playlists = mine;
       return item;
     })
-    .filter((g) => g.genre && (g.query || g.playlist) && fresh(g.gesture));
+    .filter((g) => g.genre && (g.query || g.playlists) && fresh(g.gesture));
   const controls = (Array.isArray(s.controls) ? s.controls : [])
     .map((c) => ({ gesture: str(c?.gesture), action: c?.action }))
     .filter((c) => CONTROL_ACTIONS[c.action] && fresh(c.gesture));
@@ -919,7 +934,7 @@ async function genrePool(g) {
 // randomStart: 플리 첫 곡 말고 무작위 곡부터 (DJ — 몇 곡씩만 트니까)
 async function playGenreSpotify(g, { randomStart = false } = {}) {
   if (!tokens) return null; // 로그인 전 → playGenre 가 유튜브로 대신
-  if (g.playlist) return playMyPlaylist(g.playlist);
+  if (myPlaylist(g, 'spotify')) return playMyPlaylist(myPlaylist(g, 'spotify'));
   let all;
   try {
     all = await genrePool(g);
@@ -1551,7 +1566,7 @@ function energyOf(genreName) {
   const kinds = genreKinds({ genre: item.genre, query: item.query || '' }).filter((k) => ENERGY[k] != null);
   let e = kinds.length ? kinds.reduce((a, k) => a + ENERGY[k], 0) / kinds.length : null;
   if (e == null) {
-    const text = `${item.genre} ${item.query || ''} ${item.playlist?.name || ''}`.toLowerCase();
+    const text = `${item.genre} ${item.query || ''} ${playlistNames(item)}`.toLowerCase();
     const hit = ENERGY_WORDS.find(([, words]) => words.some((w) => text.includes(w)));
     e = hit ? hit[0] : 0.5;
   }
@@ -1662,7 +1677,7 @@ function rankGenres(now = situationNow(), draws = 400) {
   const playing = currentTrack?.isPlaying ? currentGenre : null; // 지금 듣는 장르는 빼고 (다른 걸 원해서 부른 거니까)
   if (!shared) fitModels();
   const list = settings.genres.filter((g) => g.genre !== playing || settings.genres.length === 1).map((item) => {
-    const text = `${item.genre} ${item.query} ${item.playlist?.name || ''}`.toLowerCase();
+    const text = `${item.genre} ${item.query} ${playlistNames(item)}`.toLowerCase();
     const why = [];
     let prior = 0;
     for (const signal of [now.time, now.weather, now.day === '주말' ? '주말' : null, now.activity]) {
@@ -2014,7 +2029,7 @@ async function refreshWeather(force = false) {
 async function otherPlaylist() {
   const g = settings.genres.find((x) => x.genre === currentGenre);
   if (!g) return notice(currentGenre ? `"${currentGenre}" 장르가 설정에 없어요` : '장르로 튼 음악이 아니에요');
-  if (g.playlist) return notice(`${g.genre}은(는) 내 플리 하나로 정해 둔 장르예요`);
+  if (myPlaylist(g, platform())) return notice(`${g.genre}은(는) 내 플리 하나로 정해 둔 장르예요`);
   if (session) session.sameGenre = true;
   const meta = session?.genre === g.genre ? session.meta : {};
   return playGenre(g, { why: '다른 플리 ·', src: meta.src || 'gesture', p: meta.p ?? null });
@@ -2024,8 +2039,11 @@ async function playGenre(g, { auto = false, why = '', src = auto ? 'schedule' : 
   endSession(!auto); // 앞에 틀던 플리 점수 매기기 (시간대·자리 비움으로 바뀐 건 "별로"로 안 침)
   try {
     let via = platform();
-    const other = g.query ? g : { ...g, query: g.playlist?.name || g.genre }; // 다른 플랫폼엔 내 Spotify 플리가 없으니 이름으로 검색
-    let played = via === 'spotify' ? await playGenreSpotify(g, { randomStart }) : await players[via].playGenre(other);
+    // 검색어 없이 내 플리만 정해 둔 장르: 그 플리가 없는 플랫폼에선 플리 이름으로 검색
+    const other = g.query ? g : { ...g, query: Object.values(g.playlists || {})[0]?.name || g.genre };
+    const mine = via !== 'spotify' && players[via].playMine ? myPlaylist(g, via) : null;
+    let played = via === 'spotify' ? await playGenreSpotify(g, { randomStart })
+      : mine ? await players[via].playMine(mine, g) : await players[via].playGenre(other);
     // 고른 플랫폼에서 못 틀면 (Spotify 무료·기기 없음, Apple 보관함에 없음, 멜론, YT Music 로그인 전) → 유튜브로
     if (!played && via !== 'youtube') {
       const from = via;
@@ -2282,7 +2300,16 @@ ipcMain.handle('settings:save', (_e, next) => saveSettings({ ...next, dj: settin
 ipcMain.handle('settings:dj', (_e, mix) => setDjMix(mix));
 ipcMain.handle('settings:mode', (_e, mode) => setMode(mode));
 ipcMain.handle('settings:practice', (_e, on) => { practiceUntil = on ? Date.now() + 120000 : 0; return true; });
-ipcMain.handle('spotify:playlists', () => myPlaylists());
+// 설정 화면용 내 플레이리스트 목록: 고른 플랫폼 것 (멜론은 밖에서 목록을 볼 방법이 없음)
+ipcMain.handle('spotify:playlists', async (_e, id) => {
+  if (!id || id === 'spotify') return myPlaylists();
+  if (!players[id]?.playlists) return { ok: false, reason: `${PLATFORMS[id] || id}은(는) 내 플레이리스트를 가져올 수 없어요 · 검색어로 찾아 틀어요` };
+  try {
+    return await players[id].playlists();
+  } catch (e) {
+    return { ok: false, reason: `목록을 못 가져왔어요 (${e.message})` };
+  }
+});
 ipcMain.handle('fav:list', () => favoritesSummary());
 ipcMain.handle('auto:report', async (_e, { refresh } = {}) => {
   if (refresh) await refreshWeather(true);
@@ -3139,7 +3166,7 @@ ipcMain.on('context-menu', async () => {
       : []),
     // DJ 하나로: 꺼져 있으면 켜고 바로 틂, 켜져 있으면 다른 장르로 (끄기는 모드 → 보통)
     { label: settings.mode === 'dj' ? 'DJ · 다른 장르로' : 'DJ 켜기 (상황에 맞춰 알아서 계속)', click: () => control('auto') },
-    ...(currentGenre && settings.genres.some((g) => g.genre === currentGenre && !g.playlist)
+    ...(currentGenre && settings.genres.some((g) => g.genre === currentGenre && !myPlaylist(g, platform()))
       ? [{ label: `${currentGenre} 다른 플리로`, click: () => otherPlaylist() }]
       : []),
     { label: '설정…', click: openSettings },

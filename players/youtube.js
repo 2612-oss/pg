@@ -84,6 +84,36 @@ const JS_CHAPTERS = `(() => {
 
 const LONG_MIX_SEC = 12 * 60; // 이보다 긴 영상은 "여러 곡 믹스"로 보고 챕터 단위로 넘김
 
+// 내 재생목록 페이지(youtube.com/feed/playlists)에서 목록 읽기 → { loggedOut, items: [{ list, name, video, tracks }] }
+// 페이지 데이터(ytInitialData)에서 재생목록 칸(lockupViewModel · gridPlaylistRenderer)을 찾음
+// 유튜브 뮤직도 같은 계정의 재생목록을 같이 써서 이 페이지로 읽어요
+// (music.youtube.com 은 한국에서 프리미엄 로그인 전엔 안내 페이지로 튕겨서 못 읽음)
+const JS_MY_YT = `(() => {
+  const loggedOut = !!(window.ytcfg && ytcfg.get && ytcfg.get('LOGGED_IN') === false);
+  const text = (t) => (t ? t.content || t.simpleText || (t.runs || []).map((r) => r.text).join('') : '');
+  const count = (s) => { const m = String(s || '').match(/([\\d,]+)\\s*(?:개|videos?)/i); return m ? Number(m[1].replace(/,/g, '')) : 0; };
+  const items = new Map();
+  (function walk(o) {
+    if (!o || typeof o !== 'object') return;
+    const l = o.lockupViewModel;
+    if (l && l.contentType === 'LOCKUP_CONTENT_TYPE_PLAYLIST' && l.contentId && !items.has(l.contentId)) {
+      const s = JSON.stringify(l);
+      const v = s.match(/"videoId":"([A-Za-z0-9_-]{11})"/);
+      const c = s.match(/"text":"([^"]*\\d[^"]*)"/g) || [];
+      items.set(l.contentId, { list: l.contentId, name: text(l.metadata && l.metadata.lockupMetadataViewModel && l.metadata.lockupMetadataViewModel.title),
+        video: v ? v[1] : '', tracks: c.map((x) => count(x)).find((n) => n > 0) || 0 });
+    }
+    const g = o.gridPlaylistRenderer || o.playlistRenderer;
+    if (g && g.playlistId && !items.has(g.playlistId)) {
+      const w = g.navigationEndpoint && g.navigationEndpoint.watchEndpoint;
+      items.set(g.playlistId, { list: g.playlistId, name: text(g.title), video: (w && w.videoId) || '', tracks: Number(g.videoCount) || count(text(g.videoCountShortText || g.videoCountText)) });
+    }
+    for (const v of Object.values(o)) walk(v);
+  })(window.ytInitialData);
+  return { loggedOut, items: [...items.values()].filter((x) => x.name) };
+})()`;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
 function createYouTube({ music = false } = {}) {
   let win = null;
   let wantPlayUntil = 0; // 막 틀었는데 멈춰 있으면 한 번 더 재생을 눌러줌 (자동 재생이 막혔을 때)
@@ -116,6 +146,29 @@ function createYouTube({ music = false } = {}) {
   }
 
   const run = (code) => (win && !win.isDestroyed() ? win.webContents.executeJavaScript(code, true).catch(() => null) : Promise.resolve(null));
+
+  // 숨은 창에서 재생목록 틀기. 못 틀면 false
+  // video 가 없으면: 유튜브는 재생목록 페이지에서 첫 영상을 찾아서, 유튜브 뮤직은 목록만으로 (watch?list=)
+  async function open(list, video) {
+    const w = ensure();
+    wantPlayUntil = Date.now() + 15000;
+    if (!music) {
+      if (!video) {
+        await w.loadURL(`https://www.youtube.com/playlist?list=${list}`).catch(() => {});
+        const s = await run(`JSON.stringify(window.ytInitialData || {})`);
+        video = ((s || '').match(/"playlistVideoRenderer":\{"videoId":"([A-Za-z0-9_-]{11})"/) || (s || '').match(/"videoId":"([A-Za-z0-9_-]{11})"/) || [])[1];
+        if (!video) return (wantPlayUntil = 0), false;
+      }
+      w.loadURL(`https://www.youtube.com/watch?v=${video}&list=${list}`).catch(() => {});
+      return true;
+    }
+    // 한국에선 유튜브 뮤직이 프리미엄 계정으로 로그인해야만 재생돼요.
+    // 로그인이 안 돼 있으면 가입 안내 페이지로 튕기니까, 그땐 false → main.js 가 일반 유튜브로 대신 틀어요.
+    await w.loadURL(`https://music.youtube.com/watch?${video ? `v=${video}&` : ''}list=${list}`).catch(() => {});
+    await sleep(800);
+    if (!/^https:\/\/music\.youtube\.com\/watch/.test(w.webContents.getURL())) return (wantPlayUntil = 0), false;
+    return true;
+  }
 
   // 유튜브에서 플레이리스트 검색 → [{ list: 플레이리스트 id, video: 첫 영상 id }]
   async function search(query) {
@@ -176,23 +229,44 @@ function createYouTube({ music = false } = {}) {
       }
       genreNow = g.genre;
       recent.set(g.genre, [...seen, pick.list].slice(-RECENT_KEEP));
-      const host = music ? 'music.youtube.com' : 'www.youtube.com';
-      wantPlayUntil = Date.now() + 15000;
-      const url = `https://${host}/watch?v=${pick.video}&list=${pick.list}`;
-      const w = ensure();
-      if (!music) {
-        w.loadURL(url).catch(() => {});
-      } else {
-        // 한국에선 유튜브 뮤직이 프리미엄 계정으로 로그인해야만 재생돼요.
-        // 로그인이 안 돼 있으면 가입 안내 페이지로 튕기니까, 그땐 null → main.js 가 일반 유튜브로 대신 틀어요.
-        await w.loadURL(url).catch(() => {});
-        await new Promise((r) => setTimeout(r, 800));
-        if (!/^https:\/\/music\.youtube\.com\/watch/.test(w.webContents.getURL())) {
-          wantPlayUntil = 0;
-          return null;
-        }
-      }
+      if (!(await open(pick.list, pick.video))) return null;
       return { context: pick.list, label: name };
+    },
+
+    // 장르에 정해 둔 내 재생목록 틀기 (p.uri = 'yt:pl:<목록 id>', p.video = 첫 영상). 못 틀면 null
+    async playMine(p, g) {
+      const list = p.uri.slice(6);
+      genreNow = g.genre;
+      if (!(await open(list, p.video || ''))) return null;
+      if (!music) setTimeout(() => run(`document.getElementById('movie_player')?.setShuffle?.(true)`), 4000); // 다음 곡부터 섞어서
+      return { context: list, label: p.name || name };
+    },
+
+    // 설정 화면용: 로그인한 계정의 내 재생목록 → { ok, items: [{ uri: 'yt:pl:<id>', name, tracks, video }] }
+    // 재생 중인 창은 그대로 두고, 따로 숨은 창을 잠깐 열어 읽어요 (로그인 정보는 같이 씀)
+    async playlists() {
+      const w = new BrowserWindow({ width: 1200, height: 900, show: false, webPreferences: { partition: 'persist:youtube', backgroundThrottling: false } });
+      w.webContents.setUserAgent(UA);
+      w.webContents.setAudioMuted(true);
+      w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+      try {
+        await w.loadURL('https://www.youtube.com/feed/playlists').catch(() => {});
+        let r = null;
+        for (let i = 0; i < 12; i++) { // 화면이 다 그려질 때까지 조금씩 기다리며 다시 읽음
+          await sleep(700);
+          r = await w.webContents.executeJavaScript(JS_MY_YT, true).catch(() => null);
+          if (r && (r.items.length || r.loggedOut)) break;
+        }
+        if (!r) return { ok: false, reason: `${name} 내 재생목록을 못 읽었어요 · 잠시 뒤 "새로고침"` };
+        if (r.loggedOut) return { ok: false, reason: `${name}에 로그인하면 내 재생목록을 불러와요 → 노치 우클릭 → "${name} 창 보기"에서 로그인 후 "새로고침"` };
+        const items = r.items
+          .filter((x) => /^[A-Za-z0-9_-]{2,64}$/.test(x.list))
+          .map((x) => ({ uri: `yt:pl:${x.list}`, name: x.name.slice(0, 100), tracks: x.tracks || 0, ...(/^[A-Za-z0-9_-]{11}$/.test(x.video) ? { video: x.video } : {}) }));
+        if (music && !items.some((x) => x.uri === 'yt:pl:LM')) items.unshift({ uri: 'yt:pl:LM', name: '좋아요 표시한 음악', tracks: 0 }); // 유튜브 뮤직 전용 목록
+        return { ok: true, full: true, items };
+      } finally {
+        if (!w.isDestroyed()) w.destroy();
+      }
     },
 
     // 지금 곡 → main.js 가 쓰는 모양 (없으면 null)
