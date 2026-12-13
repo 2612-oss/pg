@@ -40,7 +40,7 @@ import cv2
 from classifier import ActionClassifier
 from fan import Fan
 from landmarks import Landmarker
-from oled import Oled
+from oled import Oled, art_bitmap
 from sender import MacClient
 from stabilize import Stabilizer
 from swipe import SwipeDetector, palm
@@ -165,6 +165,7 @@ class App:
 
         self.action, self.prob = None, 0.0  # 이번 프레임 판별 결과
         self.last_sent = ""
+        self.hand_view = None  # 마지막으로 본 손 (관절 21점, 화면 비율, 시각) → OLED 손 거울
         self.seen_at = 0.0  # 마지막으로 사람(손이나 몸)이 보인 시각 — 맥의 자리 비움 감지용
         self.busy_at = 0.0  # 마지막으로 손이 보였거나 뭔가 동작으로 보인 시각 — 이때부터 잠깐은 전력으로 인식
         self.people = None  # 화면에 보이는 사람 수 (5초마다, 상황 엔진의 혼자/여럿)
@@ -227,6 +228,7 @@ class App:
         next_count_at = 0.0
         lyrics = {"id": None, "ready": True, "lines": None}  # 지금 곡 가사 (곡이 바뀌면 맥에서 새로 받음)
         lyrics_at = 0.0
+        art = {"id": None, "img": None, "tries": 0, "at": 0.0}  # 지금 곡 앨범 그림 (OLED 곡 화면, 흑백 점 그림)
         while True:
             now = time.monotonic()
             if now >= next_count_at:  # 사람 수는 5초에 한 번 (작은 사진으로)
@@ -251,8 +253,19 @@ class App:
                     if got and got.get("id") == tid:
                         lyrics = got
                 now_info["_lyrics"] = lyrics["lines"] if tid and lyrics["id"] == tid else None
+                # 앨범 그림: 곡이 바뀌면 받아서 흑백 점 그림으로 (맥이 아직 그림을 못 구했으면 3초 뒤 다시, 3번까지)
+                aid = now_info.get("art")
+                if aid != art["id"]:
+                    art = {"id": aid, "img": None, "tries": 0, "at": 0.0}
+                if aid and art["img"] is None and art["tries"] < 3 and now - art["at"] > 3:
+                    art["tries"], art["at"] = art["tries"] + 1, now
+                    got = self.mac.art()
+                    if got and got[0] == aid:
+                        art["img"], art["big"] = art_bitmap(got[1]), art_bitmap(got[1], 64)
+                now_info["_art"] = art["img"]
+                now_info["_art64"] = art.get("big")  # 3화면 이어 쓰기 (곡이 바뀔 때 크게)
             info = {"temp": self.fan.temp, "fan": self.fan.state, "fps": self.fps, "present": now - self.seen_at < 3.0}
-            self.oled.show(now_info, self.last_sent, self.stable.candidate, self.stable.progress, info)
+            self.oled.show(now_info, self.last_sent, self.stable.candidate, self.stable.progress, info, self.hand_view)
             time.sleep(0.1)
 
     # ---------- 카메라 루프 ----------
@@ -275,6 +288,8 @@ class App:
             lm = self.landmarker.detect(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
             if lm.hand or lm.pose:
                 self.seen_at = now
+            if lm.hand:  # OLED 손 거울 (status_loop 가 가져가서 그림)
+                self.hand_view = (lm.hand, frame.shape[1] / frame.shape[0], now)
             self._pace(lm, now)
             center, size = palm(lm, frame.shape[1] / frame.shape[0])  # 손바닥 가운데·손 크기 (스와이프용)
 

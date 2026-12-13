@@ -4,6 +4,7 @@ sender.py — 맥 노치 앱과 이야기하기 (HTTP)
   send('rock')  → POST http://맥:8899/gesture  {"name": "rock"}
                          맥이 설정을 보고 "락 플레이리스트 틀기" 같은 일을 해요.
   lyrics()             → GET  http://맥:8899/lyrics   지금 곡 가사 (OLED 가사 화면)
+  art()                → GET  http://맥:8899/art      지금 곡 앨범 그림 64x64 PNG (OLED 곡 화면)
   now(present)         → GET  http://맥:8899/now?present=1   (present: 지금 카메라에 사람이 보이는지)
                          {"title", "artist", "isPlaying", "genre", "progress", "duration"} — OLED 에 보여줄 정보
 
@@ -15,6 +16,7 @@ sender.py — 맥 노치 앱과 이야기하기 (HTTP)
 import json
 import threading
 import time
+import urllib.parse
 import urllib.request
 
 FRESH = 60  # 이 시간 안에 "나 여기 있어" 한 맥만 받는 쪽으로 침 (맥 앱은 20초마다 알려줌)
@@ -79,6 +81,14 @@ class MacClient:
             with urllib.request.urlopen(f"{self.base}/lyrics", timeout=2) as res:
                 return json.loads(res.read() or b"null")
         except Exception:
+            return None
+
+    def art(self):
+        """지금 곡 앨범 그림 → (곡 id, PNG 바이트). 그림이 없거나 맥에 연결 안 되면 None"""
+        try:
+            with urllib.request.urlopen(f"{self.base}/art", timeout=4) as res:
+                return urllib.parse.unquote(res.headers.get("X-Track-Id") or ""), res.read()
+        except Exception:  # 404 (그림 없는 곡) 도 여기로
             return None
 
     def now(self, present=None, people=None):

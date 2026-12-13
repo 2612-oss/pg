@@ -77,6 +77,7 @@ let polling = false;
 const accentCache = new Map(); // 이미지 URL → 색
 const likedCache = new Map(); // 트랙 URI → true/false
 const lyricsCache = new Map(); // 트랙 id → 가사 줄 배열 또는 null
+let artCache = { id: null, png: null }; // OLED 앨범 그림: 지금 곡 하나만 (파이가 곡마다 한 번 받아감)
 
 const tokenFile = () => path.join(app.getPath('userData'), 'tokens.json');
 
@@ -538,6 +539,7 @@ async function changeVolume(delta) {
 function notice(text) {
   if (notchWin && !notchWin.isDestroyed()) notchWin.webContents.send('notice', text);
 }
+
 
 /* ============================================================
    제스처 → 장르 재생 / 재생 조작
@@ -2360,6 +2362,26 @@ function startGestureServer() {
     res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' });
     res.end(JSON.stringify(body));
   };
+  // 앨범 그림 → 64x64 PNG (data: 주소든 https 주소든). 곡마다 한 번만 만들어 둠
+  async function artPng(t) {
+    if (!t?.image) return null;
+    if (artCache.id === t.id) return artCache.png;
+    let img = null;
+    try {
+      img = t.image.startsWith('data:')
+        ? nativeImage.createFromDataURL(t.image)
+        : nativeImage.createFromBuffer(Buffer.from(await (await fetch(t.image, { signal: AbortSignal.timeout(5000) })).arrayBuffer()));
+    } catch {}
+    let png = null;
+    if (img && !img.isEmpty()) {
+      const { width, height } = img.getSize();
+      const s = Math.min(width, height);
+      png = img.crop({ x: Math.floor((width - s) / 2), y: Math.floor((height - s) / 2), width: s, height: s })
+        .resize({ width: 64, height: 64, quality: 'best' }).toPNG();
+    }
+    artCache = { id: t.id, png };
+    return png;
+  }
   gestureServer = http.createServer((req, res) => {
     const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
     const local = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress);
@@ -2379,8 +2401,22 @@ function startGestureServer() {
               : currentTrack.progress,
             duration: currentTrack.duration,
             mode: settings.mode, // OLED: DJ · 인식만 표시
+            art: currentTrack.image ? currentTrack.id : null, // 앨범 그림이 있으면 곡 id → OLED 가 /art 로 받아감
           }
         : { genre: currentGenre, mode: settings.mode });
+    }
+    // 지금 곡의 앨범 그림 (OLED 곡 화면용): 가운데를 정사각형으로 자른 64x64 PNG. 파이가 흑백 점 그림으로 바꿔요
+    //   헤더 X-Track-Id = 어느 곡 그림인지 (그새 곡이 바뀌었는지 파이가 확인). 그림이 없으면 404
+    if (url.pathname === '/art') {
+      const t = currentTrack;
+      artPng(t)
+        .then((png) => {
+          if (!png) return json(res, 404, { id: t?.id || null });
+          res.writeHead(200, { 'Content-Type': 'image/png', 'X-Track-Id': encodeURIComponent(t.id) });
+          res.end(png);
+        })
+        .catch(() => json(res, 500, { ok: false }));
+      return;
     }
     // 지금 곡의 가사 (OLED 가사 화면용). ready: 가사 찾기가 끝났는지 (false 면 조금 뒤 다시 물어봄)
     //   { id, ready, lines: [{ t: 시작 ms, text }] 또는 null (가사 없음) }

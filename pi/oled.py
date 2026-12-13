@@ -53,10 +53,16 @@ I2C 켜기: sudo raspi-config → Interface → I2C  (Ubuntu 는 /boot/firmware/
   /dev/i2c-* 를 쓰려면 계정이 i2c 그룹에 있어야 해요: sudo usermod -aG i2c $USER
 
 화면이 바뀔 때만 다시 그려요 (OLED 로 한 화면 보내는 데 시간이 걸려서).
+
+효과 (oled_fx.py)
+  · 손 거울    : 카메라에 손이 보이면 곡 화면 대신 손 관절을 실시간으로. 게이지가 차고, 제스처를 보내면 번쩍
+  · 3화면 이어 쓰기 : 곡·장르가 바뀌면 세 화면을 384x64 한 장처럼 — 빛줄기가 쓸고 지나가며 큰 글씨·앨범 그림
 """
 
 import threading
 import time
+
+from oled_fx import Wide, render_hand
 
 FONTS = [  # 앞에서부터 있는 걸 씀
     "/usr/share/fonts/truetype/nanum/NanumGothicBold.ttf",
@@ -87,6 +93,30 @@ PAGE_SECONDS = 8.0
 HOLD_SONG = 4.0  # 제스처를 보낸 뒤 이만큼(초)은 곡 화면에 머무름
 DOTS_W = 5  # 오른쪽 끝 화면 표시 점 자리
 WEEK = "월화수목금토일"
+ART = 44  # 곡 화면 왼쪽 위 앨범 그림 (정사각형, 글자 3줄 높이)
+# 4x4 규칙 점 (Bayer) — 44px 에선 무작위로 흩뿌리는 것보다 또렷하고, 노치의 하프톤 느낌과 맞음
+BAYER = ((0, 8, 2, 10), (12, 4, 14, 6), (3, 11, 1, 9), (15, 7, 13, 5))
+
+
+def art_bitmap(png, size=ART):
+    """앨범 그림(PNG 바이트) → OLED 용 흑백 점 그림 (size x size, PIL "1"). 못 읽으면 None"""
+    import io
+
+    from PIL import Image, ImageOps
+
+    try:
+        g = Image.open(io.BytesIO(png)).convert("L").resize((size, size), Image.LANCZOS)
+    except Exception:
+        return None
+    g = ImageOps.autocontrast(g, cutoff=2)  # 어두운 앨범도 점이 보이게 명암을 넓힘
+    out = Image.new("1", (size, size), 0)
+    px, src = out.load(), g.load()
+    for y in range(size):
+        row = BAYER[y % 4]
+        for x in range(size):
+            if src[x, y] > (row[x % 4] + 0.5) * 16:  # 밝을수록 점이 많이 켜짐
+                px[x, y] = 1
+    return out
 
 
 def load_font(size=FONT_SIZE):
@@ -136,24 +166,30 @@ def render(draw, font, size, now, last, candidate, hold, song, room=0):
     if mode == "dj":
         genre = f"DJ {genre}" if now.get("genre") else "DJ"
     playing = bool(now.get("isPlaying"))
+    small = h < 64  # 128x32 짜리: 제목 한 줄만
+    # 앨범 그림이 있으면 왼쪽 위에 → 장르·제목·가수는 그 오른쪽으로 (제스처 줄·진행 바는 전체 폭 그대로)
+    art = None if small else now.get("_art")
+    ax = ART + 4 if art is not None else 0
+    if art is not None:
+        draw.bitmap((0, 0), art, fill="white")
 
     # 1줄: 장르 칸 (흰 바탕에 검은 글씨) + 재생 상태
+    genre = fit(draw, genre, font, tw - ax - 22)
     gw = int(draw.textlength(genre, font=font)) + 10
-    draw.rectangle((0, 0, gw, LINE), fill="white")
-    draw.text((5, 0), genre, font=font, fill="black")
+    draw.rectangle((ax, 0, ax + gw, LINE), fill="white")
+    draw.text((ax + 5, 0), genre, font=font, fill="black")
     if playing:
         draw.polygon([(w - 9, 2), (w - 9, 12), (w - 1, 7)], fill="white")  # ▶
     else:
         draw.rectangle((w - 9, 2, w - 7, 12), fill="white")  # Ⅱ
         draw.rectangle((w - 4, 2, w - 2, 12), fill="white")
 
-    small = h < 64  # 128x32 짜리: 제목 한 줄만
     y = LINE + (0 if small else 2)
     holding = bool(candidate) and hold > 0
 
     if not small:
-        draw.text((0, y), fit(draw, now.get("title") or "", font, tw), font=font, fill="white")
-        draw.text((0, y + LINE), fit(draw, now.get("artist") or "", font, tw), font=font, fill="white")
+        draw.text((ax, y), fit(draw, now.get("title") or "", font, tw - ax), font=font, fill="white")
+        draw.text((ax, y + LINE), fit(draw, now.get("artist") or "", font, tw - ax), font=font, fill="white")
         y += LINE * 2
 
     # 제스처 줄: 유지 중이면 게이지, 아니면 마지막 제스처 (작은 화면에선 평소에 제목)
@@ -553,6 +589,9 @@ class Oled:
         self.font, korean = load_font()
         self.big, _ = load_font(BIG_SIZE)
         self.big32, _ = load_font(22)
+        self.fonts = {}  # 크기 → 글꼴 (3화면 이어 쓰기의 큰 글씨)
+        self.wide = Wide(self._font)  # 3화면 이어 쓰기 (oled_fx.py)
+        self.flash_last, self.flash_until = None, 0.0  # 손 거울: 제스처를 보내면 잠깐 번쩍
         if self.enabled:
             for s in self.screens:
                 s.connect(time.monotonic(), wait=True)
@@ -582,8 +621,14 @@ class Oled:
             self.page, self.page_at = (self.page + 1) % len(self.pages), t
         return self.pages[self.page]
 
-    def show(self, now, last, candidate, hold, info=None):
-        """info: 상태 화면용 { 'temp', 'fan', 'fps', 'present' }"""
+    def _font(self, size):
+        if size not in self.fonts:
+            self.fonts[size] = load_font(size)[0]
+        return self.fonts[size]
+
+    def show(self, now, last, candidate, hold, info=None, hand=None):
+        """info: 상태 화면용 { 'temp', 'fan', 'fps', 'present' }
+        hand: 손 거울용 (손 21점, 화면 가로/세로 비율, 본 시각) — 손이 안 보였으면 None"""
         from PIL import Image, ImageDraw
 
         now, info = now or {}, info or {}
@@ -592,8 +637,35 @@ class Oled:
             for s in self.screens:
                 s.connect(t)
         rotating = self.rotating
-        page_now = self.rotate_page(last, bool(candidate) and hold > 0) if rotating else None
         identify = t < self.identify_until
+        # 손 거울: 손이 보이는 동안(놓친 0.6초까지) 곡 화면 대신 내 손. 제스처를 보내면 번쩍
+        hand_on = bool(hand and hand[0] and t - hand[2] < 0.6)
+        if last != self.flash_last:
+            if self.flash_last is not None:
+                self.flash_until = t + 0.3
+            self.flash_last = last
+        flash = t < self.flash_until
+        page_now = self.rotate_page(last, (bool(candidate) and hold > 0) or hand_on) if rotating else None
+
+        # 3화면 이어 쓰기: 곡·장르가 바뀌면 1 → 3번 화면을 가로질러 지나감 (화면이 2개 이상 꽂혀 있을 때)
+        wide = [s for s in sorted(self.screens, key=lambda x: x.number) if s.height >= 64]
+        self.wide.watch(now, t)
+        if rotating or identify or len(wide) < 2:
+            self.wide.queue, self.wide.cur = [], None
+        elif self.wide.busy:
+            before = None
+            if self.wide.cur is None:  # 시작하는 순간의 화면들을 이어 붙임 (빛줄기가 이걸 덮으며 지나감)
+                before = Image.new("1", (128 * len(wide), 64), 0)
+                for i, s in enumerate(wide):
+                    if s.image is not None and s.image.size == (128, 64):
+                        before.paste(s.image, (i * 128, 0))
+            frame = self.wide.frame(now, t, 128 * len(wide), before)
+            if frame is not None:
+                for i, s in enumerate(wide):
+                    part = frame.crop((i * 128, 0, (i + 1) * 128, 64))
+                    s.image, s.key = part, None
+                    s.send(part)
+                return
         song = song_ratio(now)
         clock = time.localtime()
         main = self._main()
@@ -610,10 +682,15 @@ class Oled:
             w, h = 128, s.height
             room = DOTS_W if dots else 0
             # 화면에 보이는 것이 하나라도 바뀌었을 때만 다시 그림
+            mirror = page == "song" and hand_on and not identify
             if identify:
                 key = ("identify", s.number)
+            elif mirror:
+                key = ("hand", tuple((round(x * 80), round(y * 80)) for x, y, _ in hand[0]),
+                       candidate if hold > 0 else None, round(hold * 16), flash)
             elif page == "song":
                 key = (page, now.get("genre"), now.get("mode"), now.get("title"), now.get("artist"), bool(now.get("isPlaying")),
+                       now.get("art"), now.get("_art") is not None,
                        last, candidate if hold > 0 else None, round(hold * 16), int(song * w))
             elif page == "clock":
                 key = (page, clock.tm_hour, clock.tm_min, clock.tm_mday, now.get("title"), bool(now.get("isPlaying")))
@@ -629,6 +706,8 @@ class Oled:
             d = ImageDraw.Draw(img)
             if identify:
                 render_identify(d, self.big if h >= 64 else self.big32, self.font, (w, h), s.number, s.bus, s.page)
+            elif mirror:
+                render_hand(d, (w, h), hand[0], hand[1], self.font, candidate if hold > 0 else None, hold, flash)
             elif page == "song":
                 render(d, self.font, (w, h), now, last, candidate, hold, song, room)
             elif page == "clock":
@@ -637,7 +716,7 @@ class Oled:
                 render_lyrics(d, self.font, (w, h), lyric, room)
             else:
                 render_status(d, self.font, (w, h), info, room)
-            if dots and not identify:
+            if dots and not identify and not mirror:
                 draw_dots(d, (w, h), self.page, len(self.pages))
             s.image = img
             s.send(img)
