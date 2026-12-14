@@ -55,14 +55,13 @@ I2C 켜기: sudo raspi-config → Interface → I2C  (Ubuntu 는 /boot/firmware/
 화면이 바뀔 때만 다시 그려요 (OLED 로 한 화면 보내는 데 시간이 걸려서).
 
 효과 (oled_fx.py)
-  · 손 거울    : 카메라에 손이 보이면 곡 화면 대신 손 관절을 실시간으로. 게이지가 차고, 제스처를 보내면 번쩍
   · 3화면 이어 쓰기 : 곡·장르가 바뀌면 세 화면을 384x64 한 장처럼 — 빛줄기가 쓸고 지나가며 큰 글씨·앨범 그림
 """
 
 import threading
 import time
 
-from oled_fx import Wide, render_hand
+from oled_fx import Wide
 
 FONTS = [  # 앞에서부터 있는 걸 씀
     "/usr/share/fonts/truetype/nanum/NanumGothicBold.ttf",
@@ -591,7 +590,7 @@ class Oled:
         self.big32, _ = load_font(22)
         self.fonts = {}  # 크기 → 글꼴 (3화면 이어 쓰기의 큰 글씨)
         self.wide = Wide(self._font)  # 3화면 이어 쓰기 (oled_fx.py)
-        self.flash_last, self.flash_until = None, 0.0  # 손 거울: 제스처를 보내면 잠깐 번쩍
+        self._pool = None  # 3화면을 동시에 보낼 때 쓰는 스레드들 (처음 쓸 때 만듦)
         if self.enabled:
             for s in self.screens:
                 s.connect(time.monotonic(), wait=True)
@@ -626,9 +625,9 @@ class Oled:
             self.fonts[size] = load_font(size)[0]
         return self.fonts[size]
 
-    def show(self, now, last, candidate, hold, info=None, hand=None):
+    def show(self, now, last, candidate, hold, info=None):
         """info: 상태 화면용 { 'temp', 'fan', 'fps', 'present' }
-        hand: 손 거울용 (손 21점, 화면 가로/세로 비율, 본 시각) — 손이 안 보였으면 None"""
+"""
         from PIL import Image, ImageDraw
 
         now, info = now or {}, info or {}
@@ -638,14 +637,7 @@ class Oled:
                 s.connect(t)
         rotating = self.rotating
         identify = t < self.identify_until
-        # 손 거울: 손이 보이는 동안(놓친 0.6초까지) 곡 화면 대신 내 손. 제스처를 보내면 번쩍
-        hand_on = bool(hand and hand[0] and t - hand[2] < 0.6)
-        if last != self.flash_last:
-            if self.flash_last is not None:
-                self.flash_until = t + 0.3
-            self.flash_last = last
-        flash = t < self.flash_until
-        page_now = self.rotate_page(last, (bool(candidate) and hold > 0) or hand_on) if rotating else None
+        page_now = self.rotate_page(last, bool(candidate) and hold > 0) if rotating else None
 
         # 3화면 이어 쓰기: 곡·장르가 바뀌면 1 → 3번 화면을 가로질러 지나감 (화면이 2개 이상 꽂혀 있을 때)
         wide = [s for s in sorted(self.screens, key=lambda x: x.number) if s.height >= 64]
@@ -662,15 +654,15 @@ class Oled:
             frame = self.wide.frame(now, t, 128 * len(wide), before)
             if frame is not None:
                 for i, s in enumerate(wide):
-                    part = frame.crop((i * 128, 0, (i + 1) * 128, 64))
-                    s.image, s.key = part, None
-                    s.send(part)
+                    s.image, s.key = frame.crop((i * 128, 0, (i + 1) * 128, 64)), None
+                self._send_together(wide)
                 return
         song = song_ratio(now)
         clock = time.localtime()
         main = self._main()
-        # 가사 화면부터 그림 (다른 화면을 그리는 0.1초 동안 가사가 늦어지지 않게)
-        for s in sorted(self.screens, key=lambda x: x.page != "lyrics"):
+        # 바뀐 화면만 다 그려 둔 뒤 한꺼번에 동시에 보냄 (3화면이 같이 바뀌게)
+        changed = []
+        for s in self.screens:
             # 넘기기 중엔: 꽂힌 그 하나(main)가 넘기고, 나머지(미리보기)는 맡은 화면 그대로
             page = page_now if rotating and s is main else s.page
             # 그리는 데 걸리는 시간의 절반만큼 더 먼저 → 화면이 다 그려지는 가운데쯤이 노래와 맞음
@@ -682,12 +674,8 @@ class Oled:
             w, h = 128, s.height
             room = DOTS_W if dots else 0
             # 화면에 보이는 것이 하나라도 바뀌었을 때만 다시 그림
-            mirror = page == "song" and hand_on and not identify
             if identify:
                 key = ("identify", s.number)
-            elif mirror:
-                key = ("hand", tuple((round(x * 80), round(y * 80)) for x, y, _ in hand[0]),
-                       candidate if hold > 0 else None, round(hold * 16), flash)
             elif page == "song":
                 key = (page, now.get("genre"), now.get("mode"), now.get("title"), now.get("artist"), bool(now.get("isPlaying")),
                        now.get("art"), now.get("_art") is not None,
@@ -706,8 +694,6 @@ class Oled:
             d = ImageDraw.Draw(img)
             if identify:
                 render_identify(d, self.big if h >= 64 else self.big32, self.font, (w, h), s.number, s.bus, s.page)
-            elif mirror:
-                render_hand(d, (w, h), hand[0], hand[1], self.font, candidate if hold > 0 else None, hold, flash)
             elif page == "song":
                 render(d, self.font, (w, h), now, last, candidate, hold, song, room)
             elif page == "clock":
@@ -716,10 +702,30 @@ class Oled:
                 render_lyrics(d, self.font, (w, h), lyric, room)
             else:
                 render_status(d, self.font, (w, h), info, room)
-            if dots and not identify and not mirror:
+            if dots and not identify:
                 draw_dots(d, (w, h), self.page, len(self.pages))
             s.image = img
-            s.send(img)
+            changed.append(s)
+        if self.enabled:
+            self._send_together(changed)
+
+    def _send_together(self, screens):
+        """여러 화면을 동시에 보냄 (화면마다 I2C 선이 따로라서 같이 보낼 수 있음).
+        하나씩 보내면 느린 GPIO I2C(2·3번) 때문에 3번 화면이 매번 늦게 바뀌어 3화면이 어긋나 보여요"""
+        live = [s for s in screens if s.device is not None and s.image is not None]
+        if len(live) <= 1:
+            for s in live:
+                s.send(s.image)
+            return
+        if self._pool is None:
+            from concurrent.futures import ThreadPoolExecutor
+            self._pool = ThreadPoolExecutor(max_workers=len(self.screens), thread_name_prefix="oled")
+        jobs = [self._pool.submit(s.send, s.image) for s in live]
+        for j in jobs:
+            try:
+                j.result(timeout=2)
+            except Exception:
+                pass
 
     def _main(self):
         """넘기기를 맡는 화면: 꽂힌 것, 없으면 첫 번째"""

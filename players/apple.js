@@ -99,20 +99,31 @@ on run argv
   set gname to item 1 of argv
   set skipName to item 2 of argv -- 방금 튼 플리 ("같은 장르 다른 플리"면 이건 빼고 고름)
   tell application "Music"
-    -- ① 내 플레이리스트 중 이름에 장르/검색어가 들어간 것 → 그중 무작위 하나 (방금 튼 건 빼고)
+    -- ① 내 플레이리스트 (+ 보관함에 넣은 Apple Music 공식 플리 = subscription playlist) 중
+    --    이름에 장르/검색어가 들어간 것 → 그중 무작위 하나 (방금 튼 건 빼고)
+    -- (음악 앱의 "whose name contains" 는 macOS 에 따라 모든 플리를 돌려줘서, 이름은 직접 하나씩 비교)
     set cands to {}
-    repeat with i from 3 to (count of argv)
-      set q to (item i of argv) as text
-      repeat with p in (every user playlist whose name contains q)
+    set candNames to {}
+    repeat with p in ((every user playlist) & (every subscription playlist))
+      try
         set pn to name of p
-        if pn does not start with "Notch · " and pn is not skipName and (count of tracks of p) > 0 and cands does not contain pn then set end of cands to pn
-      end repeat
+        set hit to false
+        repeat with i from 3 to (count of argv)
+          if pn contains ((item i of argv) as text) then set hit to true
+        end repeat
+        if hit and pn does not start with "Notch · " and pn is not skipName and candNames does not contain pn then
+          if (count of tracks of p) > 0 then
+            set end of candNames to pn
+            set end of cands to (persistent ID of p)
+          end if
+        end if
+      end try
     end repeat
     if (count of cands) > 0 then
-      set pn to some item of cands
+      set k to random number from 1 to (count of cands)
       set shuffle enabled to true
-      play user playlist pn
-      return "ok" & (ASCII character 31) & pn
+      play (first playlist whose persistent ID is (item k of cands))
+      return "ok" & (ASCII character 31) & (item k of candNames)
     end if
     -- ② 보관함에서 장르가 맞는 곡을 모아 "Notch · 락" 플레이리스트로 (60곡 넘으면 매번 다른 구간)
     repeat with i from 3 to (count of argv)
@@ -141,6 +152,7 @@ on run argv
 end run`;
 
 // 설정 화면용: 내 플레이리스트 목록 (폴더·보관함 같은 특수 목록, 앱이 만든 "Notch · " 모음은 빼고)
+// + 보관함에 넣은 Apple Music 공식 플리
 // 음악 앱이 꺼져 있으면 켜지 않고 "off"
 const MY_LISTS = `
 if application "Music" is not running then return "off"
@@ -153,6 +165,12 @@ tell application "Music"
       if pn does not start with "Notch · " then set out to out & (persistent ID of p) & d & pn & d & (count of tracks of p) & linefeed
     end try
   end repeat
+  -- 보관함에 넣은 Apple Music 공식 플리 (+ 로 추가한 것) 는 종류가 달라서 따로
+  repeat with p in (every subscription playlist)
+    try
+      set out to out & (persistent ID of p) & d & (name of p) & d & (count of tracks of p) & linefeed
+    end try
+  end repeat
   return out
 end tell`;
 
@@ -161,7 +179,7 @@ const PLAY_MINE = `
 on run argv
   tell application "Music"
     try
-      set p to (first user playlist whose persistent ID is (item 1 of argv))
+      set p to (first playlist whose persistent ID is (item 1 of argv)) -- 내 플리 · 공식 플리 둘 다
     on error
       return "none"
     end try
