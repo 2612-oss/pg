@@ -237,58 +237,83 @@ def render_clock(draw, font, big, size, now, clock, room=0):
         draw.text(((tw - draw.textlength(line, font=font)) / 2, 50), line, font=font, fill="white")
 
 
-def render_mode(draw, font, fonts, size, now, info, clock, room=0):
-    """지금 상황 화면 (2번): 시각 · 사람 | 모드 크게 (DJ 는 반전) | 지금 무슨 상태인지 두 줄
-    두 줄은 중요한 것부터: 자리 비움 > 연습 중 > 모드 설명 / 대신 트는 플랫폼 > 시간대 장르 > 플랫폼 · 장르"""
+SHORT_VIA = {"Apple Music": "Apple", "YouTube Music": "YT Music", "YouTube": "YouTube", "Spotify": "Spotify", "멜론": "멜론"}
+
+
+def draw_logo(draw, cx, base, tick=0, live=True):
+    """가운데 움직이는 Snaptune 아이콘 (작게): 막대 5개 + 점 + 빛살
+    live (재생 중) 이면 막대가 출렁이고 빛살이 깜빡, 멈춤이면 가만히, 빛살 없음"""
+    import math
+
+    bw, gap = 4, 3
+    heights = (12, 19, 26, 17, 10)
+    x0 = cx - (5 * bw + 4 * gap) // 2
+    for i, hgt in enumerate(heights):
+        if live:
+            hgt = max(4, round(hgt * (0.65 + 0.35 * abs(math.sin(tick * 0.9 + i * 1.3)))))
+        bx = x0 + i * (bw + gap)
+        draw.rectangle((bx, base - hgt, bx + bw - 1, base), fill="white")
+    dy = base - heights[2] - 7  # 점은 가운데 막대 꼭대기(가장 클 때) 위에 고정
+    draw.ellipse((cx - 2, dy - 2, cx + 2, dy + 2), fill="white")
+    if live and tick % 4 != 3:
+        r = 2 if tick % 2 else 0
+        for vx, vy in ((-1, -0.55), (0, -1), (1, -0.55)):
+            draw.line((cx + vx * 5, dy + vy * 5, cx + vx * (8 + r), dy + vy * (8 + r)), fill="white", width=2)
+
+
+def mode_line(now):
+    """양옆에 쓸 글자: (왼쪽 아래 줄, 오른쪽 가운데 줄, 오른쪽 아래 줄)"""
+    left = "연습 중" if now.get("practice") else ""  # 평소엔 비워 둠 (모드 이름만으로 충분)
+    via = now.get("via") or ""
+    right = SHORT_VIA.get(via, via)
+    sub = "자리 비움" if now.get("away") else "대신 재생" if now.get("fallback") else ""
+    return left, right, sub
+
+
+def render_mode(draw, font, fonts, size, now, info, clock, room=0, tick=0):
+    """지금 상황 화면 (2번): 가운데 움직이는 로고 | 왼쪽 MODE (보통 · 인식만 · DJ) | 오른쪽 PLAY (음악 앱 · 사람)"""
     w, h = size
     tw = w - room
     mode = now.get("mode") or "normal"
-    name = f"{MODE_NAME.get(mode, mode)} 모드"
-    hhmm = time.strftime("%H:%M", clock)
-    if h < 64:  # 128x32: 모드 + 시각
-        draw.text((0, 0), name, font=fonts(16), fill="white")
-        draw.text((tw - draw.textlength(hhmm, font=font), 0), hhmm, font=font, fill="white")
-        draw.text((0, 19), fit(draw, MODE_DETAIL.get(mode, ""), font, tw), font=font, fill="white")
+    name = MODE_NAME.get(mode, mode)
+    left, right, sub = mode_line(now)
+    live = bool(now.get("isPlaying")) and not now.get("away")
+    if h < 64:  # 128x32: 로고 | 모드 · 음악 앱
+        draw_logo(draw, 16, 31, tick, live)
+        draw.text((36, 0), name, font=fonts(16), fill="white")
+        draw.text((36, 19), fit(draw, " · ".join(x for x in (right, sub or left) if x), font, tw - 36), font=font, fill="white")
         return
-    # 맨 위: 시각 | 사람
-    draw.text((0, 0), hhmm, font=font, fill="white")
+    label, small = fonts(10), fonts(11)
+    col = 42  # 양옆 칸 너비 (가운데 로고 32 + 틈)
+
+    def put(text, sizes, y, side, color="white"):
+        for sz in sizes:
+            f = fonts(sz)
+            if draw.textlength(text, font=f) <= col:
+                break
+        text = fit(draw, text, f, col)
+        x = 1 if side == "l" else tw - 1 - draw.textlength(text, font=f)
+        draw.text((x, y), text, font=f, fill=color)
+        return x, f
+
+    draw_logo(draw, tw // 2, 58, tick, live)
+    # 왼쪽: MODE / 보통 · 인식만 · DJ / 곡마다 · 시간대 장르
+    put("MODE", (10,), 2, "l")
+    if mode == "dj":  # DJ 는 반전 칸
+        f = fonts(18)
+        nb = draw.textbbox((3, 16), name, font=f)
+        draw.rounded_rectangle((0, nb[1] - 3, nb[2] + 3, nb[3] + 3), radius=3, fill="white")
+        draw.text((3, 16), name, font=f, fill="black")
+    else:
+        put(name, (18, 16, 14), 15, "l")
+    if left:
+        put(left, (11, 10), 44, "l")
+    # 오른쪽: PLAY / 음악 앱 / 사람 · 자리 비움 · 대신 재생
+    put("PLAY", (10,), 2, "r")
+    put(right or "-", (13, 12, 11), 16, "r")
     people = info.get("people")
-    who = (f"사람 {people}" if people else "사람 보임") if info.get("present") else "아무도 없음"
-    draw.text((tw - draw.textlength(who, font=font), 0), who, font=font, fill="white")
-    draw.line((0, 14, tw - 1, 14), fill="white")
-    # 가운데: 모드 (DJ 는 하얀 칸에 검은 글씨로 눈에 띄게)
-    for size_ in (20, 18, 16):
-        big = fonts(size_)
-        if draw.textlength(name, font=big) <= tw - 8:
-            break
-    box = draw.textbbox((0, 0), name, font=big)
-    bw, bh = box[2] - box[0], box[3] - box[1]
-    x, y = (tw - bw) / 2 - box[0], 17 + (21 - bh) / 2 - box[1]
-    if mode == "dj":
-        draw.rounded_rectangle(((tw - bw) / 2 - 6, 16, (tw + bw) / 2 + 5, 38), radius=4, fill="white")
-        draw.text((x, y), name, font=big, fill="black")
-    else:
-        draw.text((x, y), name, font=big, fill="white")
-    # 아래 두 줄
-    if now.get("away"):
-        line1 = "자리 비움 · 음악 멈춤"
-    elif now.get("practice"):
-        line1 = "동작 연습 중 · 조작 안 함"
-    elif mode == "dj" and now.get("mix"):
-        line1 = f"장르 바꿈: {now['mix']}"
-    else:
-        line1 = MODE_DETAIL.get(mode, "")
-    via, genre = now.get("via"), now.get("genre")
-    if now.get("fallback") and via:
-        line2 = f"{via}로 대신 트는 중"
-    elif now.get("slot"):
-        line2 = f"시간대 장르: {now['slot']}"
-    else:
-        line2 = " · ".join(x for x in (via, genre) if x)
-    for y_, line in ((40, line1), (52, line2)):
-        if line:
-            line = fit(draw, line, font, tw)
-            draw.text(((tw - draw.textlength(line, font=font)) / 2, y_), line, font=font, fill="white")
+    who = sub or ((f"사람 {people}" if people else "사람 보임") if info.get("present") else "사람 없음")
+    put(who, (11, 10), 44, "r")
 
 
 def render_status(draw, font, size, info, room=0):
@@ -748,8 +773,10 @@ class Oled:
             elif page == "clock":
                 key = (page, clock.tm_hour, clock.tm_min, clock.tm_mday, now.get("title"), bool(now.get("isPlaying")))
             elif page == "mode":
-                key = (page, clock.tm_hour, clock.tm_min, now.get("mode"), now.get("mix"), bool(now.get("away")), bool(now.get("practice")),
-                       now.get("via"), bool(now.get("fallback")), now.get("slot"), now.get("genre"), bool(info.get("present")), info.get("people"))
+                # 재생 중이면 가운데 로고가 출렁 (초당 5번, 바뀐 칸만 보내서 가벼움)
+                tick = int(t * 5) if now.get("isPlaying") and not now.get("away") else 0
+                key = (page, tick, clock.tm_hour, clock.tm_min, now.get("mode"), mode_line(now),
+                       bool(info.get("present")), info.get("people"))
             elif page == "lyrics":
                 key = (page, now.get("id"), lyric_key(lyric, h < 64))
             else:
@@ -767,7 +794,7 @@ class Oled:
             elif page == "clock":
                 render_clock(d, self.font, self.big if h >= 64 else self.big32, (w, h), now, clock, room)
             elif page == "mode":
-                render_mode(d, self.font, self._font, (w, h), now, info, clock, room)
+                render_mode(d, self.font, self._font, (w, h), now, info, clock, room, tick)
             elif page == "lyrics":
                 render_lyrics(d, self.font, (w, h), lyric, room)
             else:
