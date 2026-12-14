@@ -2312,6 +2312,32 @@ ipcMain.handle('spotify:playlists', async (_e, id) => {
     return { ok: false, reason: `목록을 못 가져왔어요 (${e.message})` };
   }
 });
+// Apple Music 공식 플리 찾기 (설정 화면, Apple Music 일 때만): 검색 → 고르면 음악 앱에 띄우고
+// 사용자가 + (보관함에 추가) 를 누를 때까지 2분 동안 3초마다 보관함을 봐서, 들어오면 그 플리를 돌려줌
+let amWatch = 0; // 다른 걸 새로 고르면 앞에 기다리던 건 그만
+ipcMain.handle('apple:search', async (_e, term) => {
+  const q = String(term || '').trim().slice(0, 80);
+  if (!q) return { ok: false, reason: '검색어를 적어 주세요' };
+  try {
+    return { ok: true, items: await players.apple.search(q) };
+  } catch (e) {
+    return { ok: false, reason: `Apple Music 검색을 못 했어요 (${e.message})` };
+  }
+});
+ipcMain.handle('apple:open', async (_e, { url, name } = {}) => {
+  if (!players.apple.isCatalogUrl(String(url)) || !name) return { ok: false, reason: '이상한 주소예요' };
+  const ask = ++amWatch;
+  const have = await players.apple.findInLibrary(name); // 이미 보관함에 있으면 바로
+  if (have) return { ok: true, item: have };
+  await shell.openExternal(String(url).replace(/^https:/, 'music:'));
+  for (let i = 0; i < 40; i++) {
+    await new Promise((r) => setTimeout(r, 3000));
+    if (ask !== amWatch) return { ok: false, reason: '' };
+    const got = await players.apple.findInLibrary(name);
+    if (got) return { ok: true, item: got };
+  }
+  return { ok: false, reason: '2분 안에 보관함에 안 들어왔어요 · 음악 앱에서 + 를 누른 뒤 다시 골라 주세요' };
+});
 ipcMain.handle('fav:list', () => favoritesSummary());
 ipcMain.handle('auto:report', async (_e, { refresh } = {}) => {
   if (refresh) await refreshWeather(true);

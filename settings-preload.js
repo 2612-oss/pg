@@ -20,6 +20,8 @@ contextBridge.exposeInMainWorld('settingsApi', {
   test: (g) => ipcRenderer.invoke('settings:test', g),
   playlists: (platform) => ipcRenderer.invoke('spotify:playlists', platform), // 그 플랫폼의 내 플레이리스트 목록 (spotify / apple / youtube / ytmusic)
   relogin: () => ipcRenderer.invoke('spotify:relogin'),
+  appleSearch: (term) => ipcRenderer.invoke('apple:search', term), // Apple Music 공식 플리 찾기 → [{ name, by, url }]
+  appleOpen: (p) => ipcRenderer.invoke('apple:open', p), // 음악 앱에 띄우고 보관함에 들어오면 { item }
   favorites: () => ipcRenderer.invoke('fav:list'), // 알아서 만든 단골 플리
   forget: (x) => ipcRenderer.invoke('fav:forget', x),
   autoReport: (refresh) => ipcRenderer.invoke('auto:report', { refresh }), // 상황 엔진: 지금 상황·순위·배운 것

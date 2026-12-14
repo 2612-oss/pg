@@ -7,6 +7,8 @@
 //   장르 틀기 : ① 내 플레이리스트 중 이름에 장르가 들어간 것 → ② 보관함에서 장르가 맞는 곡을 모아 재생
 //               (Apple Music 전체 카탈로그 검색은 유료 개발자 계정이 있어야 해서 보관함만 써요.
 //                보관함에 없으면 null 을 돌려주고, main.js 가 유튜브로 대신 틀어요)
+//   공식 플리 찾기: 설정 화면의 "Apple Music 에서 찾기" — music.apple.com 검색 페이지에서 플레이리스트만 골라
+//               보여주고, 고르면 음악 앱에 띄워요. 거기서 + (보관함에 추가) 를 누르면 그 장르의 내 플리로 정해져요
 //
 // 처음 쓸 때 맥이 "Snaptune 가 음악 앱을 제어하려고 합니다" 라고 물어봐요 → 허용.
 // ============================================================
@@ -16,7 +18,34 @@ const { nativeImage, app } = require('electron');
 const path = require('path');
 const fs = require('fs');
 
-const SEP = '\u001f'; // 값 사이 구분 글자 (제목에 절대 안 나오는 글자)
+const SEP = '\u001f';
+const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36';
+const STORE = () => (/^[A-Z]{2}$/.test(app.getLocaleCountryCode?.() || '') ? app.getLocaleCountryCode().toLowerCase() : 'us');
+const AM_URL = /^https:\/\/music\.apple\.com\/[a-z]{2}\/playlist\/[^\s?#]+\/pl\.[A-Za-z0-9.-]+$/;
+
+// music.apple.com 검색 페이지 → 플레이리스트만 [{ name, by, url }] (Apple Music 이 만든 공식 플리 먼저)
+async function searchCatalog(term) {
+  const res = await fetch(`https://music.apple.com/${STORE()}/search?term=${encodeURIComponent(term)}`, {
+    headers: { 'User-Agent': UA, 'Accept-Language': 'ko-KR,ko;q=0.9,en;q=0.8' },
+    signal: AbortSignal.timeout(10000),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const m = (await res.text()).match(/<script[^>]*id="serialized-server-data"[^>]*>([\s\S]*?)<\/script>/);
+  if (!m) throw new Error('검색 결과를 읽지 못했어요');
+  const found = new Map();
+  (function walk(o) {
+    if (!o || typeof o !== 'object') return;
+    if (Array.isArray(o)) return o.forEach(walk);
+    const url = o.contentDescriptor?.url;
+    if (typeof o.title === 'string' && typeof url === 'string' && AM_URL.test(url)) {
+      const id = url.split('/').pop();
+      if (!found.has(id)) found.set(id, { name: o.title.trim(), by: String(o.subtitle || '').replace(/^[^·]*·\s*/, '').trim(), url });
+    }
+    Object.values(o).forEach(walk);
+  })(JSON.parse(m[1]));
+  const list = [...found.values()];
+  return [...list.filter((p) => /^Apple Music/.test(p.by)), ...list.filter((p) => !/^Apple Music/.test(p.by))].slice(0, 8);
+} // 값 사이 구분 글자 (제목에 절대 안 나오는 글자)
 
 function osa(script, args = [], timeout = 8000) {
   return new Promise((resolve) => {
@@ -232,7 +261,9 @@ function createApple() {
 
     // 성공하면 { context: 플레이리스트 이름, label }, 보관함에 없으면 null
     async playGenre(g) {
-      const terms = [...new Set([g.genre, g.query, g.query.replace(/\s+/g, ''), g.query.replace(/\s+/g, '-')])];
+      const q = g.query.trim();
+      const hyphen = q.replace(/^([jkc])-?\s*pop$/i, '$1-pop'); // jpop → J-Pop (애플 공식 플리 이름은 하이픈)
+      const terms = [...new Set([g.genre, q, q.replace(/\s+/g, ''), q.replace(/\s+/g, '-'), hyphen])];
       const out = await osa(GENRE, [g.genre, lastPlaylist.get(g.genre) || '', ...terms], 40000);
       if (!out || !out.startsWith('ok')) return null;
       const name = out.split(SEP)[1];
@@ -259,6 +290,14 @@ function createApple() {
       const name = out.split(SEP)[1];
       lastPlaylist.set(g.genre, name);
       return { context: name, label: name };
+    },
+
+    // 설정 화면: 공식 플리 찾기 / 음악 앱에 띄우기 / 보관함에 들어왔는지 이름으로 찾기
+    search: searchCatalog,
+    isCatalogUrl: (url) => AM_URL.test(url),
+    async findInLibrary(name) {
+      const r = await this.playlists();
+      return r.ok ? r.items.find((p) => p.name.trim() === name.trim()) || null : null;
     },
 
     stop() { osa(`if application "Music" is running then tell application "Music" to pause`); },

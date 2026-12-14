@@ -124,6 +124,18 @@ settings.html — 설정 화면 (노치 우클릭 → 설정…)
   .music.mine { grid-template-columns: minmax(0, 1fr); }
   .music.mine .query { display: none; }
   .music .src.mine { color: var(--accent); font-weight: 600; }
+  /* Apple Music 일 때만: 공식 플리 찾기 */
+  .music .amfind { display: none; white-space: nowrap; }
+  .music.am { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; }
+  .music.am.mine { grid-template-columns: minmax(0, 1fr) auto; }
+  .music.am .amfind { display: block; }
+  .amlist { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 6px; border-top: 1px solid #2a2a2a; padding-top: 8px; }
+  .amlist .note { color: var(--sub); font-size: 12px; }
+  .amlist .note.bad { color: #ff6b6b; }
+  .amlist .picks { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 6px; }
+  .amlist .picks button { height: auto; padding: 7px 10px; text-align: left; line-height: 1.35; }
+  .amlist .picks button small { display: block; color: var(--sub); font-size: 11px; }
+  .amlist .picks button.wait { outline: 1px solid var(--accent); }
   .plist-bar { display: flex; gap: 10px; align-items: center; margin: 6px 0 10px; color: var(--sub); font-size: 12px; flex-wrap: wrap; }
   .plist-bar button { height: 26px; }
   #controls .item { grid-template-columns: 150px minmax(0, 1fr) auto auto; }      /* 제스처 / 동작 / 시험 / ✕ */
@@ -746,7 +758,7 @@ settings.html — 설정 화면 (노치 우클릭 → 설정…)
     row.innerHTML = `
       <input type="text" class="genre" placeholder="예) 락">
       <input type="text" class="gesture" placeholder="예) rock">
-      <div class="music"><select class="src" title="검색해서 매번 다른 플리 / 내 플레이리스트"></select><input type="text" class="query" placeholder="예) rock, 신나는 락"></div>
+      <div class="music"><select class="src" title="검색해서 매번 다른 플리 / 내 플레이리스트"></select><input type="text" class="query" placeholder="예) rock, 신나는 락"><button class="amfind" title="Apple Music 공식 플레이리스트를 찾아서 이 장르에 정해요">공식 플리 찾기</button></div>
       <button class="test" title="저장 안 해도 지금 바로 틀어봐요">틀어보기</button>
       <button class="del" title="삭제">✕</button>`;
     row.querySelector('.genre').value = g.genre || '';
@@ -765,6 +777,7 @@ settings.html — 설정 화면 (노치 우클릭 → 설정…)
       fillSource(row);
       changed();
     });
+    row.querySelector('.amfind').onclick = () => appleFind(row);
     // 장르 이름을 처음 적을 때 검색어가 비어 있으면 같이 채워줌
     row.querySelector('.genre').addEventListener('change', (e) => {
       const q = row.querySelector('.query');
@@ -839,6 +852,54 @@ settings.html — 설정 화면 (노치 우클릭 → 설정…)
     sel.value = mine ? mine.uri : '';
     sel.classList.toggle('mine', !!mine);
     row.querySelector('.music').classList.toggle('mine', !!mine);
+    row.querySelector('.music').classList.toggle('am', platform === 'apple');
+    if (platform !== 'apple') row.querySelector('.amlist')?.remove();
+  }
+
+  /* Apple Music 공식 플리 찾기 (Apple Music 일 때만 버튼이 보임)
+     검색 → 고르면 음악 앱에 그 플리가 뜸 → 거기서 + (보관함에 추가) → 보관함에 들어오면 이 장르의 내 플리로 자동으로 골라짐 */
+  async function appleFind(row) {
+    const old = row.querySelector('.amlist');
+    if (old) { old.remove(); return; } // 한 번 더 누르면 닫기
+    const box = document.createElement('div');
+    box.className = 'amlist';
+    box.innerHTML = '<div class="note">Apple Music에서 찾는 중…</div><div class="picks"></div>';
+    row.appendChild(box);
+    const note = box.querySelector('.note');
+    const term = val(row, '.query') || val(row, '.genre');
+    const r = await api.appleSearch(term);
+    if (!box.isConnected) return;
+    if (!r.ok || !r.items.length) {
+      note.textContent = r.ok ? `"${term}" 플레이리스트를 못 찾았어요 · 검색어를 바꿔 보세요` : r.reason;
+      note.classList.add('bad');
+      return;
+    }
+    note.textContent = `"${term}" 공식 플레이리스트 — 고르면 음악 앱에 떠요. 거기서 + (보관함에 추가)를 누르면 이 장르 플리로 정해져요`;
+    const picks = box.querySelector('.picks');
+    picks.innerHTML = r.items.map((p, i) => `<button data-i="${i}">${esc(p.name)}<small>${esc(p.by || '플레이리스트')}</small></button>`).join('');
+    picks.onclick = async (e) => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      const p = r.items[b.dataset.i];
+      picks.querySelectorAll('button').forEach((x) => x.classList.toggle('wait', x === b));
+      note.classList.remove('bad');
+      note.textContent = `음악 앱에 "${p.name}"을(를) 띄웠어요 → + (보관함에 추가)를 눌러 주세요. 들어오면 자동으로 골라져요…`;
+      const got = await api.appleOpen({ url: p.url, name: p.name });
+      if (!box.isConnected || !b.classList.contains('wait')) return; // 그새 다른 걸 골랐거나 닫음
+      if (!got.ok) {
+        b.classList.remove('wait');
+        if (got.reason) { note.textContent = got.reason; note.classList.add('bad'); }
+        return;
+      }
+      const map = rowPlaylists(row);
+      map.apple = { uri: got.item.uri, name: got.item.name, tracks: got.item.tracks };
+      row.dataset.playlists = JSON.stringify(map);
+      if (playlistsFor === 'apple' && !playlists.some((x) => x.uri === got.item.uri)) playlists = [got.item, ...playlists];
+      box.remove();
+      rowsOf('genres').forEach(fillSource);
+      changed();
+      if (!$('save').disabled) setState(`"${got.item.name}"(으)로 정했어요 · 저장을 눌러 주세요`);
+    };
   }
 
   let plistAsk = 0; // 플랫폼을 빨리 바꿔도 마지막 것만 반영
