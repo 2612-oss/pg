@@ -158,6 +158,43 @@ notch.html — 노치에 붙는 화면 (그림 + 동작)
   body[data-fb="ignored"] .pill::after { --fb: #f5c542; }
   body.fb .pill::after { animation: fb .7s ease-out; }
   @keyframes fb { 0% { opacity: 0; } 15% { opacity: 1; } 100% { opacity: 0; } }
+  /* 스냅 모션 (브랜드): 실행된 제스처마다 알약 가운데서 분홍→보라 빛줄기가 양옆으로 달려 나가고,
+     양끝에서 아이콘의 빛살 3개가 '탁' (OLED 3화면의 스냅 모션과 같은 모양) */
+  .snapfx {
+    position: absolute; left: 50%; top: 0; z-index: 21;
+    width: var(--pill-w); height: var(--menu-h); margin-left: calc(var(--pill-w) / -2 + var(--dx));
+    pointer-events: none;
+  }
+  .snapfx .beam {
+    position: absolute; bottom: 2px; width: 50%; height: 2px; border-radius: 2px; opacity: 0;
+    box-shadow: 0 0 8px 1px rgba(139, 108, 255, .7);
+  }
+  .snapfx .beam.l { right: 50%; transform-origin: right; background: linear-gradient(270deg, #FF5EA8, #8B6CFF 60%, transparent); }
+  .snapfx .beam.r { left: 50%; transform-origin: left; background: linear-gradient(90deg, #FF5EA8, #8B6CFF 60%, transparent); }
+  .snapfx .rays { position: absolute; top: 50%; width: 14px; height: 14px; margin-top: -7px; opacity: 0; }
+  .snapfx .rays.l { left: -16px; transform: scaleX(-1); }
+  .snapfx .rays.r { right: -16px; }
+  .up .snapfx { top: calc(var(--card-h) - var(--menu-h)); } /* 바닥에 붙였을 땐 알약을 따라 아래로 */
+  .snapfx .rays i {
+    position: absolute; left: 0; top: 6px; width: 7px; height: 2px; border-radius: 2px;
+    background: #fff; transform-origin: 0 50%; box-shadow: 0 0 6px #A48CFF;
+    transform: translateX(5px); /* 가운데를 비워서 한 점에서 퍼지는 빛살로 (아이콘처럼) */
+  }
+  .snapfx .rays i:nth-child(1) { transform: rotate(-40deg) translateX(5px); }
+  .snapfx .rays i:nth-child(3) { transform: rotate(40deg) translateX(5px); }
+  body.snap .snapfx .beam { animation: snap-beam .6s cubic-bezier(.2, .8, .2, 1); }
+  body.snap .snapfx .rays { animation: snap-rays .5s cubic-bezier(.2, .8, .2, 1) .18s; }
+  @keyframes snap-beam {
+    0% { opacity: 0; transform: scaleX(0); }
+    15% { opacity: 1; }
+    70% { opacity: 1; transform: scaleX(1); }
+    100% { opacity: 0; transform: scaleX(1); }
+  }
+  @keyframes snap-rays {
+    0% { opacity: 0; scale: .3; }
+    25% { opacity: 1; scale: 1.15; }
+    100% { opacity: 0; scale: 1; }
+  }
   .pill-cover {
     width: 22px; height: 22px; border-radius: 50%;
     background: #2a2a2a center / cover no-repeat;
@@ -416,6 +453,10 @@ notch.html — 노치에 붙는 화면 (그림 + 동작)
   <div class="pill" id="pill">
     <div class="pill-cover" id="pillCover"></div>
     <div class="eq"><i></i><i></i><i></i></div>
+  </div>
+  <div class="snapfx" aria-hidden="true">
+    <div class="beam l"></div><div class="beam r"></div>
+    <div class="rays l"><i></i><i></i><i></i></div><div class="rays r"><i></i><i></i><i></i></div>
   </div>
   <!-- 노치 아래 한 줄 -->
   <div class="strip-text" id="stripText"></div>
@@ -1153,6 +1194,7 @@ notch.html — 노치에 붙는 화면 (그림 + 동작)
     // 인식 피드백: 알약이 한 번 반짝 + 짧은 소리 (설정에서 소리를 끌 수 있음)
     document.body.dataset.fb = g.kind;
     replay(document.body, 'fb');
+    if (g.kind !== 'ignored') replay(document.body, 'snap'); // 브랜드 스냅 모션 (실행된 것만)
     if (g.sound) beep(g.kind);
   }
 
@@ -1185,6 +1227,14 @@ notch.html — 노치에 붙는 화면 (그림 + 동작)
   });
 
   api.on('gesture', showGesture); // main.js 가 제스처를 받아 조작했음
+  // 돌아오면 웰컴: 노치 아래 한 줄에 시간대 인사 + 스냅 모션 (OLED 3화면에도 같은 인사)
+  api.on('welcome', (w) => {
+    const h = new Date().getHours();
+    const hi = h >= 5 && h < 11 ? '좋은 아침이에요' : h >= 18 && h < 23 ? '좋은 저녁이에요' : h >= 23 || h < 5 ? '늦게까지 고생해요' : '어서 와요';
+    flashStrip(`👋 ${hi}${w.resume ? ' · 듣던 곡 이어서 틀게요' : ''}`, 3500);
+    $('stripText').classList.remove('watch'); // 노란색(인식만 안내) 말고 흰 글씨
+    replay(document.body, 'snap');
+  });
 
   // 카메라 영상 (MJPEG) — 라즈베리파이 웹캠이든 맥북 카메라든 인식 프로그램이 보내주는 주소를 띄움
   // 예전엔 <img src="…/stream"> 로 한 번 연결해 두고 계속 썼는데, 영상이 조용히 멈추면(와이파이가 잠깐 끊김,

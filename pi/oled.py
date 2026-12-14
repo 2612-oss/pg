@@ -3,7 +3,9 @@ oled.py — OLED(SSD1306, 128x64) 상태 표시 (기획서 4번)
 ============================================================
 화면 종류 4가지 (가사는 가사가 없으면 상태 화면으로 바뀜)
 
-  1) 곡 (song)    2) 시계 (clock)     3) 가사 (lyrics)      가사가 없으면 → 상태 (status)
+  1) 곡 (song)    2) 지금 상황 (mode)  3) 가사 (lyrics)      가사가 없으면 → 상태 (status)
+     지금 상황 = 시각 · 사람 | 보통 / 인식만 / DJ 모드 (DJ 는 반전) | 자리 비움 · 대신 트는 플랫폼 · 시간대 장르
+     (예전 시계 화면은 "clock" 으로 그대로 쓸 수 있어요)
   ┌──────────┐   ┌──────────┐      ┌──────────┐
   │[락]     ▶│   │  14:32   │      │지금 부르는 │
   │곡 제목    │   │11월 16일 (월)│   │가사 한 줄  │
@@ -28,17 +30,17 @@ oled.py — OLED(SSD1306, 128x64) 상태 표시 (기획서 4번)
   └──────────┘   └──────────┘      └──────────┘
 
 OLED 를 몇 개 꽂았는지에 따라
-  · 2개 이상 : 하나에 한 화면씩 고정 (config.json 의 "oled_screens" 순서대로: 곡 / 시계 / 가사)
-  · 1개     : 곡 → 시계 → 가사 3장을 PAGE_SECONDS(8초)마다 넘김. 오른쪽 끝 점 3개가 지금 몇 번째 화면인지.
+  · 2개 이상 : 하나에 한 화면씩 고정 (config.json 의 "oled_screens" 순서대로: 곡 / 지금 상황 / 가사)
+  · 1개     : 곡 → 지금 상황 → 가사 3장을 PAGE_SECONDS(8초)마다 넘김. 오른쪽 끝 점 3개가 지금 몇 번째 화면인지.
              동작을 유지하는 중이거나 제스처를 방금 보냈으면 곡 화면에 머무름 (게이지가 보이게)
 
 OLED 3개 연결 (banner/oled3-wiring.png 도면)
   SSD1306 은 주소가 거의 다 0x3C 로 같아서, 한 I2C 선에 여러 개를 달 수 없어요.
   그래서 화면마다 다른 I2C 선(버스)에 달아요. 이 파이엔 /boot/firmware/config.txt 에 이미 선 2개가 더 켜져 있어요.
     1번 화면 (곡)   I2C 1 : SDA 3번 핀 (GPIO2),  SCL 5번 핀 (GPIO3)   (원래 쓰던 것)
-    2번 화면 (시계) I2C 3 : SDA 11번 핀 (GPIO17), SCL 13번 핀 (GPIO27)  ← dtoverlay=i2c-gpio,bus=3,i2c_gpio_sda=17,i2c_gpio_scl=27
+    2번 화면 (상황) I2C 3 : SDA 11번 핀 (GPIO17), SCL 13번 핀 (GPIO27)  ← dtoverlay=i2c-gpio,bus=3,i2c_gpio_sda=17,i2c_gpio_scl=27
     3번 화면 (가사) I2C 5 : SDA 29번 핀 (GPIO5),  SCL 31번 핀 (GPIO6)   ← dtoverlay=i2c-gpio,bus=5,i2c_gpio_sda=5,i2c_gpio_scl=6
-  "oled_screens": [{"bus": 1, "page": "song"}, {"bus": 3, "page": "clock"}, {"bus": 5, "page": "lyrics"}]
+  "oled_screens": [{"bus": 1, "page": "song"}, {"bus": 3, "page": "mode"}, {"bus": 5, "page": "lyrics"}]
   안 꽂힌 화면은 15초마다 옆 스레드에서 다시 찾아봐요 (켜 둔 채로 꽂아도 됨).
   3·5번 선은 소프트웨어 I2C 라서, 화면이 없으면 찾는 데 1초쯤 걸려요 → 그래서 그리기와 따로 찾아요.
 
@@ -56,6 +58,8 @@ I2C 켜기: sudo raspi-config → Interface → I2C  (Ubuntu 는 /boot/firmware/
 
 효과 (oled_fx.py)
   · 3화면 이어 쓰기 : 곡·장르가 바뀌면 세 화면을 384x64 한 장처럼 — 빛줄기가 쓸고 지나가며 큰 글씨·앨범 그림
+  · 켤 때 로고      : 1번에 Snaptune 아이콘이 솟고 점이 '탁' → 2·3번에 Snap | tune
+  · 스냅 모션       : 제스처를 보낼 때마다 2번 가운데 아이콘이 톡, 양옆으로 빛줄기
 """
 
 import threading
@@ -82,10 +86,12 @@ NEXT_SIZE = 12  # 다음 가사 (작게)
 LYRIC_AREA = 48  # 다음 줄을 보여줄 때 지금 줄이 쓰는 높이 (그 아래: 진행 선 + 다음 줄)
 LYRIC_STEPS = 12  # 진행 선을 몇 칸으로 나눠 그릴지 (칸이 바뀔 때만 다시 그림)
 LINE = 14  # 한 줄 높이
-PAGES = ["song", "clock", "lyrics", "status"]  # 화면 종류 (lyrics 는 가사가 없으면 status 로 바뀜)
-ROTATE = ["song", "clock", "lyrics"]  # OLED 가 1개일 때 넘기는 순서
-PAGE_NAMES = {"song": "곡", "clock": "시계", "lyrics": "가사", "status": "상태"}
-DEFAULT_SCREENS = [{"bus": 1, "page": "song"}, {"bus": 3, "page": "clock"}, {"bus": 5, "page": "lyrics"}]
+PAGES = ["song", "mode", "lyrics", "status", "clock"]  # 화면 종류 (lyrics 는 가사가 없으면 status 로 바뀜)
+ROTATE = ["song", "mode", "lyrics"]  # OLED 가 1개일 때 넘기는 순서
+PAGE_NAMES = {"song": "곡", "mode": "상황", "lyrics": "가사", "status": "상태", "clock": "시계"}
+DEFAULT_SCREENS = [{"bus": 1, "page": "song"}, {"bus": 3, "page": "mode"}, {"bus": 5, "page": "lyrics"}]
+MODE_NAME = {"normal": "보통", "watch": "인식만", "dj": "DJ"}
+MODE_DETAIL = {"normal": "제스처로 조작", "watch": "알아보기만 해요", "dj": "알아서 트는 중"}
 LYRIC_LEAD = 250  # 가사를 살짝 먼저 보여줘야 노래와 맞아 보임 (ms, 노치와 같음)
 RETRY = 15.0  # 안 꽂힌 화면을 다시 찾는 간격 (초)
 PAGE_SECONDS = 8.0
@@ -229,6 +235,60 @@ def render_clock(draw, font, big, size, now, clock, room=0):
         mark = "▶ " if now.get("isPlaying") else "Ⅱ "
         line = fit(draw, mark + now["title"], font, tw)
         draw.text(((tw - draw.textlength(line, font=font)) / 2, 50), line, font=font, fill="white")
+
+
+def render_mode(draw, font, fonts, size, now, info, clock, room=0):
+    """지금 상황 화면 (2번): 시각 · 사람 | 모드 크게 (DJ 는 반전) | 지금 무슨 상태인지 두 줄
+    두 줄은 중요한 것부터: 자리 비움 > 연습 중 > 모드 설명 / 대신 트는 플랫폼 > 시간대 장르 > 플랫폼 · 장르"""
+    w, h = size
+    tw = w - room
+    mode = now.get("mode") or "normal"
+    name = f"{MODE_NAME.get(mode, mode)} 모드"
+    hhmm = time.strftime("%H:%M", clock)
+    if h < 64:  # 128x32: 모드 + 시각
+        draw.text((0, 0), name, font=fonts(16), fill="white")
+        draw.text((tw - draw.textlength(hhmm, font=font), 0), hhmm, font=font, fill="white")
+        draw.text((0, 19), fit(draw, MODE_DETAIL.get(mode, ""), font, tw), font=font, fill="white")
+        return
+    # 맨 위: 시각 | 사람
+    draw.text((0, 0), hhmm, font=font, fill="white")
+    people = info.get("people")
+    who = (f"사람 {people}" if people else "사람 보임") if info.get("present") else "아무도 없음"
+    draw.text((tw - draw.textlength(who, font=font), 0), who, font=font, fill="white")
+    draw.line((0, 14, tw - 1, 14), fill="white")
+    # 가운데: 모드 (DJ 는 하얀 칸에 검은 글씨로 눈에 띄게)
+    for size_ in (20, 18, 16):
+        big = fonts(size_)
+        if draw.textlength(name, font=big) <= tw - 8:
+            break
+    box = draw.textbbox((0, 0), name, font=big)
+    bw, bh = box[2] - box[0], box[3] - box[1]
+    x, y = (tw - bw) / 2 - box[0], 17 + (21 - bh) / 2 - box[1]
+    if mode == "dj":
+        draw.rounded_rectangle(((tw - bw) / 2 - 6, 16, (tw + bw) / 2 + 5, 38), radius=4, fill="white")
+        draw.text((x, y), name, font=big, fill="black")
+    else:
+        draw.text((x, y), name, font=big, fill="white")
+    # 아래 두 줄
+    if now.get("away"):
+        line1 = "자리 비움 · 음악 멈춤"
+    elif now.get("practice"):
+        line1 = "동작 연습 중 · 조작 안 함"
+    elif mode == "dj" and now.get("mix"):
+        line1 = f"장르 바꿈: {now['mix']}"
+    else:
+        line1 = MODE_DETAIL.get(mode, "")
+    via, genre = now.get("via"), now.get("genre")
+    if now.get("fallback") and via:
+        line2 = f"{via}로 대신 트는 중"
+    elif now.get("slot"):
+        line2 = f"시간대 장르: {now['slot']}"
+    else:
+        line2 = " · ".join(x for x in (via, genre) if x)
+    for y_, line in ((40, line1), (52, line2)):
+        if line:
+            line = fit(draw, line, font, tw)
+            draw.text(((tw - draw.textlength(line, font=font)) / 2, y_), line, font=font, fill="white")
 
 
 def render_status(draw, font, size, info, room=0):
@@ -591,6 +651,8 @@ class Oled:
         self.fonts = {}  # 크기 → 글꼴 (3화면 이어 쓰기의 큰 글씨)
         self.wide = Wide(self._font)  # 3화면 이어 쓰기 (oled_fx.py)
         self._pool = None  # 3화면을 동시에 보낼 때 쓰는 스레드들 (처음 쓸 때 만듦)
+        self.wide.boot()  # 켤 때 로고 (화면이 2개 이상일 때)
+        self.snap_at, self._snap_seen = 0.0, 0.0  # 제스처를 보낸 시각 (인식 스레드가 적음) → 스냅 모션
         if self.enabled:
             for s in self.screens:
                 s.connect(time.monotonic(), wait=True)
@@ -642,6 +704,9 @@ class Oled:
         # 3화면 이어 쓰기: 곡·장르가 바뀌면 1 → 3번 화면을 가로질러 지나감 (화면이 2개 이상 꽂혀 있을 때)
         wide = [s for s in sorted(self.screens, key=lambda x: x.number) if s.height >= 64]
         self.wide.watch(now, t)
+        if self.snap_at > self._snap_seen:
+            self._snap_seen = self.snap_at
+            self.wide.snap(t)
         if rotating or identify or len(wide) < 2:
             self.wide.queue, self.wide.cur = [], None
         elif self.wide.busy:
@@ -682,6 +747,9 @@ class Oled:
                        last, candidate if hold > 0 else None, round(hold * 16), int(song * w))
             elif page == "clock":
                 key = (page, clock.tm_hour, clock.tm_min, clock.tm_mday, now.get("title"), bool(now.get("isPlaying")))
+            elif page == "mode":
+                key = (page, clock.tm_hour, clock.tm_min, now.get("mode"), now.get("mix"), bool(now.get("away")), bool(now.get("practice")),
+                       now.get("via"), bool(now.get("fallback")), now.get("slot"), now.get("genre"), bool(info.get("present")), info.get("people"))
             elif page == "lyrics":
                 key = (page, now.get("id"), lyric_key(lyric, h < 64))
             else:
@@ -698,6 +766,8 @@ class Oled:
                 render(d, self.font, (w, h), now, last, candidate, hold, song, room)
             elif page == "clock":
                 render_clock(d, self.font, self.big if h >= 64 else self.big32, (w, h), now, clock, room)
+            elif page == "mode":
+                render_mode(d, self.font, self._font, (w, h), now, info, clock, room)
             elif page == "lyrics":
                 render_lyrics(d, self.font, (w, h), lyric, room)
             else:

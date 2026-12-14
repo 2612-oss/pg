@@ -273,7 +273,8 @@ class App:
                     threading.Thread(target=self._fetch_art, args=(art,), daemon=True).start()
                 now_info["_art"] = art["img"]
                 now_info["_art64"] = art["big"]  # 3화면 이어 쓰기 (곡이 바뀔 때 크게)
-            info = {"temp": self.fan.temp, "fan": self.fan.state, "fps": self.fps, "present": now - self.seen_at < 3.0}
+            info = {"temp": self.fan.temp, "fan": self.fan.state, "fps": self.fps, "present": now - self.seen_at < 3.0,
+                    "people": self.people}  # people: OLED 2번 "지금 상황" 화면
             self.oled.show(now_info, self.last_sent, self.stable.candidate, self.stable.progress, info)
             time.sleep(0.1)
 
@@ -320,6 +321,7 @@ class App:
                 self.mac.send(swipe)
                 self.stable.fired(swipe, now)
                 self.last_sent = swipe
+                self.oled.snap_at = now  # OLED 스냅 모션
 
             # 4) scikit-learn 판별 (손을 크게 움직이는 중이면 쉼)
             self.action, self.prob = (None, 0.0) if self.swipes.moving else self.classifier.predict(lm)
@@ -329,6 +331,7 @@ class App:
             if confirmed:
                 self.mac.send(confirmed)
                 self.last_sent = confirmed
+                self.oled.snap_at = now
 
             # 6) 화면에 덧그릴 것 (OLED 는 status_loop 가 따로 그려요)
             self.camera.overlay = (lm, self.stable.candidate or self.action, self.stable.progress, False)

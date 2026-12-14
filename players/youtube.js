@@ -15,6 +15,10 @@
 //               광고 중이면 건너뛰기 버튼을 눌러요
 //   좋아요    → 로그인했으면 유튜브 좋아요, 안 했으면 "이 플리를 단골로" 기억 → 다음에 같은 장르에서 먼저 틀어요
 //
+// DJ 모드: 유튜브 플리 검색은 1~10시간짜리 "플리 영상"이 대부분이라 DJ 가 곡이 안 바뀐 줄 알고 멈춰요.
+//   그래서 DJ 모드에선 1분 40초~7분짜리 곡 영상을 하나 찾아 그 곡의 유튜브 믹스(자동 재생 라디오, list=RD…)로 틀고,
+//   그래도 10분 넘는 영상이 걸리면 다음 영상으로 넘겨요 (연달아 5번까지)
+//
 // 사이트 구조가 바뀌면 고쳐야 할 곳: search() 의 검색 결과 읽기, JS_NOW / control() 의 버튼 이름
 // ============================================================
 
@@ -25,6 +29,9 @@ const fs = require('fs');
 // 일반 크롬인 척 (Electron 이라고 하면 구글 로그인이 막힐 때가 있음)
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36';
 const RECENT_KEEP = 5;
+const LONG = 10 * 60; // DJ 모드에서 이보다 긴 영상(초)은 넘김
+const SONG_MIN = 100, SONG_MAX = 420; // DJ 모드의 첫 곡: 1분 40초 ~ 7분
+const sec = (t) => String(t || '').split(':').reduce((a, b) => a * 60 + (Number(b) || 0), 0);
 
 // 숨은 창 안에서 실행해서 지금 상태를 읽어오는 코드
 const JS_NOW = `(() => {
@@ -121,6 +128,8 @@ function createYouTube({ music = false } = {}) {
   const name = music ? 'YouTube Music' : 'YouTube';
   let genreNow = null; // 지금 튼 장르 (좋아요 → 단골로 기억할 때 씀)
   let lastNow = null; // 마지막으로 읽은 곡 (좋아요할 때 지금 플리 id)
+  let dj = false; // DJ 모드 (main.js 가 setDj 로 알려줌) → 긴 영상 넘기기
+  let longId = null, longSkips = 0; // 마지막으로 넘긴 긴 영상 · 연달아 넘긴 횟수
 
   // 로그인 없이 누른 좋아요 = 장르별 단골 플리 { 장르: [{ list, video }] } — 유튜브·유튜브 뮤직이 같이 씀
   const favFile = () => path.join(app.getPath('userData'), 'youtube-favorites.json');
@@ -170,6 +179,31 @@ function createYouTube({ music = false } = {}) {
     return true;
   }
 
+  // DJ 모드용: 곡 길이(1:40~7:00) 영상 검색 → [영상 id] (4분 아래 · 4~20분 필터 두 번)
+  async function searchSongs(query) {
+    const q = encodeURIComponent(/노래|song|music|음악|mv|audio/i.test(query) ? query : `${query} 노래`);
+    const found = new Set();
+    for (const sp of ['EgQQARgB', 'EgQQARgD']) { // 영상만 + 4분 아래 / 4~20분
+      try {
+        const res = await net.fetch(`https://www.youtube.com/results?search_query=${q}&sp=${sp}&hl=ko`, {
+          headers: { 'User-Agent': UA, 'Accept-Language': 'ko,en' },
+        });
+        const m = (await res.text()).match(/var ytInitialData = (\{.*?\});<\/script>/s);
+        if (!m) continue;
+        (function walk(o) {
+          if (!o || typeof o !== 'object') return;
+          const v = o.videoRenderer;
+          if (v && /^[A-Za-z0-9_-]{11}$/.test(v.videoId || '')) {
+            const len = sec(v.lengthText?.simpleText);
+            if (len >= SONG_MIN && len <= SONG_MAX) found.add(v.videoId);
+          }
+          for (const x of Object.values(o)) walk(x);
+        })(JSON.parse(m[1]));
+      } catch { /* 하나 못 읽어도 다른 필터로 */ }
+    }
+    return [...found];
+  }
+
   // 유튜브에서 플레이리스트 검색 → [{ list: 플레이리스트 id, video: 첫 영상 id }]
   async function search(query) {
     const q = encodeURIComponent(/playlist|플레이리스트|mix|믹스/i.test(query) ? query : `${query} playlist`);
@@ -214,8 +248,20 @@ function createYouTube({ music = false } = {}) {
     },
 
     // 장르 틀기. 성공하면 { context, label }, 못 찾으면 null
-    async playGenre(g) {
+    async playGenre(g, { short = false } = {}) {
       const seen = recent.get(g.genre) || [];
+      if (short && !music) { // DJ 모드: 곡 하나 → 그 곡의 유튜브 믹스 (일반 길이 곡들이 계속 이어짐)
+        const songs = await searchSongs(g.query);
+        const fresh = songs.slice(0, 10).filter((id) => !seen.includes(`RD${id}`));
+        const pool = fresh.length ? fresh : songs.slice(0, 10);
+        if (pool.length) {
+          const id = pool[Math.floor(Math.random() * pool.length)];
+          genreNow = g.genre;
+          recent.set(g.genre, [...seen, `RD${id}`].slice(-RECENT_KEEP));
+          longSkips = 0;
+          if (await open(`RD${id}`, id)) return { context: `RD${id}`, label: `${name} 믹스` };
+        }
+      }
       const favs = (loadFavs()[g.genre] || []).filter((p) => !seen.includes(p.list));
       let pick;
       if (favs.length && Math.random() < 0.6) {
@@ -270,10 +316,18 @@ function createYouTube({ music = false } = {}) {
     },
 
     // 지금 곡 → main.js 가 쓰는 모양 (없으면 null)
+    setDj(on) { dj = !!on; },
+
     async now() {
       const s = await run(JS_NOW);
       if (!s || !s.id) return (lastNow = null);
       lastNow = s;
+      // DJ 모드: 10분 넘는 영상(플리 영상 · 믹스)은 다음 영상으로 — 한 영상씩 한 번만, 연달아 5번까지
+      if (dj && !s.ad && s.dur > LONG && s.id !== longId && longSkips < 5) {
+        longId = s.id;
+        longSkips++;
+        run(`document.getElementById('movie_player')?.nextVideo()`);
+      } else if (s.dur > 0 && s.dur <= LONG) longSkips = 0;
       if (s.liked === null && s.list) s.liked = isFav(s.list); // 로그인 전: 단골로 기억한 플리면 하트
       if (s.paused && Date.now() < wantPlayUntil) run(`document.querySelector('video')?.play()`);
       else if (!s.paused) wantPlayUntil = 0;

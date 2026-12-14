@@ -2045,11 +2045,11 @@ async function playGenre(g, { auto = false, why = '', src = auto ? 'schedule' : 
     const other = g.query ? g : { ...g, query: Object.values(g.playlists || {})[0]?.name || g.genre };
     const mine = via !== 'spotify' && players[via].playMine ? myPlaylist(g, via) : null;
     let played = via === 'spotify' ? await playGenreSpotify(g, { randomStart })
-      : mine ? await players[via].playMine(mine, g) : await players[via].playGenre(other);
+      : mine ? await players[via].playMine(mine, g) : await players[via].playGenre(other, { short: settings.mode === 'dj' });
     // 고른 플랫폼에서 못 틀면 (Spotify 무료·기기 없음, Apple 보관함에 없음, 멜론, YT Music 로그인 전) → 유튜브로
     if (!played && via !== 'youtube') {
       const from = via;
-      played = await players.youtube.playGenre(other);
+      played = await players.youtube.playGenre(other, { short: settings.mode === 'dj' }); // DJ 모드면 긴 플리 영상 말고 곡 길이 영상의 믹스로
       if (played) {
         played.label = `YouTube (${PLATFORMS[from]}에서 못 틀어서)`;
         via = 'youtube';
@@ -2094,12 +2094,43 @@ let presenceAt = 0; // 인식 프로그램이 마지막으로 알려준 시각 (
 let autoPaused = false; // 자리 비움으로 멈춘 상태
 let slotKey = null; // 지금 시간대 칸 ('07:00 재즈') — 바뀌었는지 보려고
 
+// 돌아오면 웰컴: 카메라가 계속 켜져 있는 동안 WELCOME_GAP 넘게 안 보이다가 다시 보이면
+//   노치에 인사 + OLED 3화면 인사 (/now 의 welcome 이 바뀌면 파이가 띄움). 자리 비움 감지가 꺼져 있어도 인사는 함
+const WELCOME_GAP = 3 * 60000;
+let welcomeAt = 0; // 마지막으로 인사한 시각 (OLED 가 바뀐 걸 보고 띄움)
+
 function reportPresence(present, people = null) {
+  const live = Date.now() - presenceAt < 10000; // 인식 프로그램이 그동안 계속 알려주고 있었음 (카메라가 꺼져 있던 게 아님)
   presenceAt = Date.now();
   if (Number.isFinite(people) && people >= 0) peopleSignal = { n: Math.min(9, Math.round(people)), at: Date.now() };
   if (!present) return;
+  const gone = Date.now() - seenAt;
   seenAt = Date.now();
+  if (live && gone >= WELCOME_GAP) welcome(gone);
   if (autoPaused) comeBack();
+}
+
+function welcome(gone) {
+  welcomeAt = Date.now();
+  const resume = autoPaused && settings.away.on && !currentTrack?.isPlaying; // 자리 비움으로 멈췄던 음악을 이어서 틂
+  console.log(`[자리] ${Math.round(gone / 60000)}분 만에 돌아옴 → 인사`);
+  broadcast('welcome', { minutes: Math.round(gone / 60000), resume });
+}
+
+// OLED 2번 "지금 상황" 화면용: 모드 · DJ 섞기 · 자리 비움 · 연습 · 대신 트는 플랫폼 · 시간대 장르 · 인사
+function situation() {
+  const slot = settings.schedule.on ? currentSlot() : null;
+  return {
+    mode: settings.mode,
+    mix: settings.mode === 'dj' ? DJ_MIX[settings.dj]?.name || null : null,
+    away: autoPaused,
+    practice: Date.now() < practiceUntil,
+    via: PLATFORMS[active] || active,
+    fallback: active !== platform(), // 고른 플랫폼에서 못 틀어서 다른 데서 트는 중 (보통 YouTube)
+    slot: slot ? slot.genre : null,
+    welcome: welcomeAt,
+    welcomeResume: autoPaused && settings.away.on,
+  };
 }
 
 async function comeBack() {
@@ -2426,10 +2457,10 @@ function startGestureServer() {
               ? Math.min(currentTrack.duration || Infinity, currentTrack.progress + (Date.now() - currentTrack.at))
               : currentTrack.progress,
             duration: currentTrack.duration,
-            mode: settings.mode, // OLED: DJ · 인식만 표시
             art: currentTrack.image ? currentTrack.id : null, // 앨범 그림이 있으면 곡 id → OLED 가 /art 로 받아감
+            ...situation(), // OLED 2번 "지금 상황" (모드 · DJ · 자리 비움 …) + 돌아오면 인사
           }
-        : { genre: currentGenre, mode: settings.mode });
+        : { genre: currentGenre, ...situation() });
     }
     // 지금 곡의 앨범 그림 (OLED 곡 화면용): 가운데를 정사각형으로 자른 64x64 PNG. 파이가 흑백 점 그림으로 바꿔요
     //   헤더 X-Track-Id = 어느 곡 그림인지 (그새 곡이 바뀌었는지 파이가 확인). 그림이 없으면 404
@@ -2675,6 +2706,7 @@ async function pollPlayer() {
   // 유튜브로 대신 틀던 중에 원래 앱(Apple Music)에서 다시 재생을 시작했으면 그쪽으로 돌아감
   if (active !== platform() && platform() === 'apple' && (await players.apple.now())?.isPlaying) setActive('apple');
 
+  players.youtube.setDj?.(settings.mode === 'dj'); // DJ 모드: 유튜브에서 10분 넘는 영상은 넘김
   const t = await players[active].now();
   if (!t) {
     currentTrack = null;

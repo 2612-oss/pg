@@ -37,6 +37,7 @@ const RECV = [
   'genre', // 제스처로 튼 장르 이름 ('락' 등)
   'platform', // 지금 조작하는 음악 플랫폼 { id, name, chosen }
   'stream', // 카메라 영상 주소가 바뀜 (라즈베리파이 ↔ 맥북 카메라, 끄면 null)
+  'welcome', // 한동안 안 보이다가 돌아옴 → 노치 인사 { minutes, resume }
 ];
 
 contextBridge.exposeInMainWorld('spotify', {
